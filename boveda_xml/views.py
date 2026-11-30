@@ -16,7 +16,7 @@ from .filters import CFDIFilter
 from .forms import CargaMasivaXMLForm
 from .models import CFDI
 from .services.parser_cfdi import CFDIError, parsear_cfdi
-from .services.datos_pdf import preparar_datos_pdf
+from .services.datos_pdf import preparar_datos_pdf, preparar_datos_pdf_pago, ErrorDatosPDF
 
 from user.decorators import perfil_seleccionado_required
 from dashboard.models import Profile
@@ -475,8 +475,11 @@ def generar_cfdi(request, pk):
     factura = get_object_or_404(CFDI, id=pk)
 
     try:
-        buffer = cfdi_pdf(factura)
-    except ValueError as error:
+        if (factura.tipo_comprobante or '').upper() == 'P':
+            buffer = cfdi_pdf_pago(factura)
+        else:
+            buffer = cfdi_pdf(factura)
+    except (ValueError, ErrorDatosPDF) as error:
         return HttpResponse(str(error), status=400)
 
     response = FileResponse(
@@ -489,10 +492,6 @@ def generar_cfdi(request, pk):
     )
 
     return response
-
-
-
-
 
 
 def cfdi_pdf(factura):
@@ -569,6 +568,7 @@ def cfdi_pdf(factura):
     c.drawString(alineado_x + 350, alineado_y2, f"Régimen Fiscal: {data['codigo_postal']}")
     alineado_y2 -= line_height
     c.drawString(alineado_x + 350, alineado_y2, f"Uso del CFDI: {data['uso_cfdi']}")
+    
 
     # Conceptos (Tabla)
     alineado_y -= line_height
@@ -768,5 +768,228 @@ def cfdi_pdf(factura):
     return buffer
 
 
+def cfdi_pdf_pago(factura):
+    data = preparar_datos_pdf_pago(factura)
+    if not data:
+        raise ValueError(
+            'No fue posible obtener la información del CFDI de pago.'
+        )
 
+    prussian_blue = Color(0.0859375, 0.1953125, 0.30859375)
+
+    buffer = io.BytesIO()
+    c = canvas.Canvas(buffer, pagesize=letter)
+    width, height = letter
+
+    qr_data = (
+        "https://verificacfdi.facturaelectronica.sat.gob.mx/default.aspx"
+        f"?id={data['uuid']}"
+        f"&re={data['rfc_emisor']}"
+        f"&rr={data['rfc_receptor']}"
+        f"&tt={data['monto_total_pagos']}"
+        f"&fe={data['sello_cfd'][-8:]}"
+    )
+    qr_img = qrcode.make(qr_data)
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as temp_file:
+        qr_img.save(temp_file)
+        temp_file.seek(0)
+        qr_x = 500
+        qr_y = height - 700
+        qr_size = 2.75 * cm
+        c.drawImage(temp_file.name, qr_x, qr_y, qr_size, qr_size)
+
+    c.setFillColor(prussian_blue)
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(30, height - 40, "COMPLEMENTO DE PAGO - SAVIA 2.0")
+
+    c.setFillColor(black)
+    c.setFont("Helvetica-Bold", 12)
+    c.drawString(30, height - 80, "Datos del Emisor:")
+
+    c.setFont("Helvetica", 8)
+    x = 30
+    y = height - 100
+    line_height = 12
+    y2 = y
+
+    c.drawString(x, y, f"RFC: {data['rfc_emisor']}"); y -= line_height
+    c.drawString(x, y, f"Nombre: {data['nombre_emisor']}"); y -= line_height
+    c.drawString(x, y, f"Régimen Fiscal: {data['regimen_fiscal_emisor']}"); y -= line_height
+    c.drawString(x, y, f"Lugar de Expedición: {data['lugar_expedicion']}"); y -= line_height
+    c.drawString(x, y, f"Fecha y hora de expedición: {data['fecha']}"); y -= line_height
+
+    c.setFont("Helvetica-Bold", 12)
+    c.drawString(x + 350, height - 80, "Datos del Receptor:")
+    c.setFont("Helvetica", 8)
+    c.drawString(x + 350, y2, f"RFC: {data['rfc_receptor']}"); y2 -= line_height
+    c.drawString(x + 350, y2, f"Nombre: {data['nombre_receptor']}"); y2 -= line_height
+    c.drawString(x + 350, y2, f"Régimen Fiscal: {data['regimen_fiscal_receptor']}"); y2 -= line_height
+    c.drawString(x + 350, y2, f"CP: {data['codigo_postal']}"); y2 -= line_height
+    c.drawString(x + 350, y2, f"Uso del CFDI: {data['uso_cfdi']}")
+
+    y -= 2 * line_height
+    c.setFont("Helvetica-Bold", 12)
+    c.drawString(x, y, "Datos del Pago:")
+    c.setFont("Helvetica", 8)
+
+    pago = data.get('pago') or {}
+
+    y -= line_height
+    c.drawString(x, y, f"Fecha de Pago: {pago.get('fecha_pago', '')}"); y -= line_height
+    c.drawString(x, y, f"Forma de Pago: {pago.get('forma_pago', '')}"); y -= line_height
+    c.drawString(x, y, f"Moneda: {pago.get('moneda', '')}"); y -= line_height
+    c.drawString(x, y, f"Tipo de Cambio: {pago.get('tipo_cambio', '1')}"); y -= line_height
+    c.drawString(x, y, f"Monto del Pago: {float(pago.get('monto') or 0):,.2f}"); y -= line_height
+    c.drawString(x, y, f"Monto Total de Pagos: {float(data['monto_total_pagos']):,.2f}")
+
+    y -= 2 * line_height
+    c.setFont("Helvetica-Bold", 12)
+    c.drawString(x, y, "Documentos Relacionados:")
+
+    styles = getSampleStyleSheet()
+    styleN = styles['Normal']
+    styleN.wordWrap = 'CJK'
+    custom_style = ParagraphStyle(
+        'CustomStyle', parent=styleN, fontSize=6, leading=7,
+    )
+
+    doc_data = [[
+        "UUID DOC", "SERIE-FOLIO", "PARC.",
+        "MONEDA", "SALDO ANT.", "PAGADO", "SALDO INSOLUTO",
+    ]]
+
+    for pago_item in data.get('pagos') or []:
+        for doc in pago_item.get('documentos') or []:
+            doc_data.append([
+                Paragraph(doc.get('id_documento', ''), custom_style),
+                f"{doc.get('serie', '')}-{doc.get('folio', '')}",
+                doc.get('num_parcialidad', '0'),
+                doc.get('moneda', ''),
+                f"{float(doc.get('imp_saldo_ant') or 0):,.2f}",
+                f"{float(doc.get('imp_pagado') or 0):,.2f}",
+                f"{float(doc.get('imp_saldo_insoluto') or 0):,.2f}",
+            ])
+
+    if len(doc_data) == 1:
+        doc_data.append(["(sin documentos relacionados)", "", "", "", "", "", ""])
+
+    doc_table = Table(
+        doc_data,
+        colWidths=[5.5*cm, 2.5*cm, 1.3*cm, 1.5*cm, 2.2*cm, 2.2*cm, 2.2*cm],
+    )
+    doc_table.setStyle(TableStyle([
+        ('INNERGRID', (0, 0), (-1, -1), 0.25, colors.black),
+        ('BOX', (0, 0), (-1, -1), 0.25, colors.black),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('BACKGROUND', (0, 0), (-1, 0), prussian_blue),
+        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+        ('FONTSIZE', (0, 0), (-1, 0), 7),
+        ('FONTSIZE', (0, 1), (-1, -1), 7),
+    ]))
+
+    y -= line_height
+    doc_table.wrapOn(c, width, height)
+    doc_table.drawOn(c, x, y - len(doc_data) * line_height)
+    y -= len(doc_data) * line_height + 2 * line_height
+
+    c.setFont("Helvetica-Bold", 12)
+    c.drawString(x, y, "Impuestos del Pago:")
+
+    imp_data = [["IMPUESTO", "BASE", "TASA/CUOTA", "TIPO FACTOR", "IMPORTE"]]
+
+    nombre_impuesto = {'001': 'ISR', '002': 'IVA', '003': 'IEPS'}
+
+    for pago_item in data.get('pagos') or []:
+        imp_p = pago_item.get('impuestos_p') or {}
+
+        for t in imp_p.get('traslados') or []:
+            imp_data.append([
+                nombre_impuesto.get(t.get('impuesto'), t.get('impuesto', '')),
+                f"{float(t.get('base') or 0):,.2f}",
+                t.get('tasa_cuota', '0'),
+                t.get('tipo_factor', ''),
+                f"{float(t.get('importe') or 0):,.2f}",
+            ])
+
+        for r in imp_p.get('retenciones') or []:
+            imp_data.append([
+                nombre_impuesto.get(r.get('impuesto'), r.get('impuesto', '')),
+                f"{float(r.get('base') or 0):,.2f}",
+                r.get('tasa_cuota', '0'),
+                r.get('tipo_factor', ''),
+                f"-{float(r.get('importe') or 0):,.2f}",
+            ])
+
+    if len(imp_data) == 1:
+        imp_data.append(["(sin impuestos en el pago)", "", "", "", ""])
+
+    imp_table = Table(imp_data, colWidths=[2.5*cm, 3*cm, 3*cm, 3*cm, 3*cm])
+    imp_table.setStyle(TableStyle([
+        ('INNERGRID', (0, 0), (-1, -1), 0.25, colors.black),
+        ('BOX', (0, 0), (-1, -1), 0.25, colors.black),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('BACKGROUND', (0, 0), (-1, 0), prussian_blue),
+        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+        ('FONTSIZE', (0, 0), (-1, 0), 7),
+        ('FONTSIZE', (0, 1), (-1, -1), 7),
+    ]))
+    y -= line_height
+    imp_table.wrapOn(c, width, height)
+    imp_table.drawOn(c, x, y - len(imp_data) * line_height)
+    y -= len(imp_data) * line_height + 2 * line_height
+
+    c.setFillColor(prussian_blue)
+    c.rect(x + 390, y - 30, 110, 42, fill=True, stroke=False)
+    c.setFillColor(white)
+    c.drawRightString(x + 500, y, "Monto Total Pagos:")
+    c.setFillColor(black)
+    c.drawRightString(x + 555, y, f"{float(data['monto_total_pagos']):,.2f}")
+
+    otros_detalles = [
+        ["Folio Fiscal", "Fecha y Hora de Certificación", "No. Certificado Digital"],
+        [data['uuid'], str(data['fecha_timbrado']), data['no_certificado']],
+    ]
+    detalles_table = Table(otros_detalles, colWidths=[6*cm, 6*cm, 5*cm])
+    detalles_table.setStyle(TableStyle([
+        ('INNERGRID', (0, 0), (-1, -1), 0.25, colors.black),
+        ('BOX', (0, 0), (-1, -1), 0.25, colors.black),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('BACKGROUND', (0, 0), (-1, 0), prussian_blue),
+        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+        ('FONTSIZE', (0, 0), (-1, 0), 8),
+        ('FONTSIZE', (0, 1), (-1, -1), 6),
+    ]))
+    detalles_table.wrapOn(c, width, height)
+    detalles_table.drawOn(c, x, 180)
+
+    styles = getSampleStyleSheet()
+    styleN = styles["BodyText"]
+    styleN.fontSize = 6
+    c.setFont("Helvetica", 6)
+    c.line(30, 177, 580, 177)
+    c.drawString(x, 170, "ESTE DOCUMENTO ES UNA REPRESENTACIÓN IMPRESA DE UN CFDI v4.0 (PAGO)")
+
+    reduced_width = width * 0.7
+
+    sello_cfd_paragraph = Paragraph(
+        f"Sello Digital del CFDI: {data['sello_cfd']}", styleN,
+    )
+    sello_cfd_paragraph.wrapOn(c, reduced_width, line_height * 4)
+    sello_cfd_paragraph.drawOn(c, x, 130)
+
+    sello_sat_paragraph = Paragraph(
+        f"Sello del SAT: {data['sello_sat']}", styleN,
+    )
+    sello_sat_paragraph.wrapOn(c, reduced_width, line_height * 4)
+    sello_sat_paragraph.drawOn(c, x, 90)
+
+    c.drawString(x, 40, f"No. serie CSD SAT {data['no_certificadoSAT']}")
+
+    c.showPage()
+    c.save()
+
+    buffer.seek(0)
+    
+    return buffer
 

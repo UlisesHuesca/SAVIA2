@@ -248,3 +248,300 @@ def preparar_datos_pdf(factura):
     }
 
     return data
+
+
+
+# Esta funcion simplemente la ocupo para evitar usar el generador de ingresos y egresos
+def _es_cfdi_pago(raiz):
+    return (raiz.get('TipoDeComprobante') or '') == 'P'
+
+# Aqui solamente saco el impuesto correspondiente al pago en lugar de escrobir el mismo codigo 5 veces
+def _extraer_traslados_retenciones(nodo_padre, tag_traslados, tag_retenciones,
+                                   sufijo):
+
+    traslados = []
+    retenciones = []
+
+    if nodo_padre is None:
+        return {'traslados': traslados, 'retenciones': retenciones}
+
+    traslados_xml = buscar_hijo_directo(nodo_padre, tag_traslados)
+    if traslados_xml is not None:
+        for t in traslados_xml:
+            if not nombre_etiqueta(t).startswith('Traslado'):
+                continue
+            traslados.append({
+                'base': t.get(f'Base{sufijo}') or '0',
+                'impuesto': t.get(f'Impuesto{sufijo}') or '',
+                'tipo_factor': t.get(f'TipoFactor{sufijo}') or '',
+                'tasa_cuota': t.get(f'TasaOCuota{sufijo}') or '0',
+                'importe': t.get(f'Importe{sufijo}') or '0',
+            })
+
+    retenciones_xml = buscar_hijo_directo(nodo_padre, tag_retenciones)
+    if retenciones_xml is not None:
+        for r in retenciones_xml:
+            if not nombre_etiqueta(r).startswith('Retencion'):
+                continue
+            retenciones.append({
+                'base': r.get(f'Base{sufijo}') or '0',
+                'impuesto': r.get(f'Impuesto{sufijo}') or '',
+                'tipo_factor': r.get(f'TipoFactor{sufijo}') or '',
+                'tasa_cuota': r.get(f'TasaOCuota{sufijo}') or '0',
+                'importe': r.get(f'Importe{sufijo}') or '0',
+            })
+
+    return {'traslados': traslados, 'retenciones': retenciones}
+
+
+# Aqui lo que hago es encontrar la factura apartir de DoctoRelacionado
+def _extraer_docto_relacionado(docto):
+    impuestos_dr_xml = buscar_hijo_directo(docto, 'ImpuestosDR')
+
+    impuestos_dr = _extraer_traslados_retenciones(
+        impuestos_dr_xml,
+        'TrasladosDR',
+        'RetencionesDR',
+        'DR',
+    )
+
+    return {
+        'id_documento': docto.get('IdDocumento') or '',
+        'serie': docto.get('Serie') or '',
+        'folio': docto.get('Folio') or '',
+        'moneda': docto.get('MonedaDR') or '',
+        'equivalencia': docto.get('EquivalenciaDR') or '1',
+        'num_parcialidad': docto.get('NumParcialidad') or '0',
+        'objeto_imp': docto.get('ObjetoImpDR') or '',
+        'imp_saldo_ant': convertir_decimal(docto.get('ImpSaldoAnt')),
+        'imp_pagado': convertir_decimal(docto.get('ImpPagado')),
+        'imp_saldo_insoluto': convertir_decimal(docto.get('ImpSaldoInsoluto')),
+        'impuestos_dr': impuestos_dr,
+    }
+
+# Como el nomnre lo dice solo saco la infou de el pago 
+def _extraer_pago(pago):
+    """Extrae un nodo pago20:Pago completo con sus DoctoRelacionado."""
+    documentos = []
+    for hijo in pago:
+        if nombre_etiqueta(hijo) != 'DoctoRelacionado':
+            continue
+        documentos.append(_extraer_docto_relacionado(hijo))
+
+    impuestos_p_xml = buscar_hijo_directo(pago, 'ImpuestosP')
+
+    impuestos_p = _extraer_traslados_retenciones(
+        impuestos_p_xml,
+        'TrasladosP',
+        'RetencionesP',
+        'P',
+    )
+
+    return {
+        'fecha_pago': pago.get('FechaPago') or '',
+        'forma_pago': pago.get('FormaDePagoP') or '',
+        'moneda': pago.get('MonedaP') or '',
+        'monto': convertir_decimal(pago.get('Monto')),
+        'tipo_cambio': pago.get('TipoCambioP') or '1',
+        'documentos': documentos,
+        'impuestos_p': impuestos_p,
+    }
+
+# Y aqui la sumatoria de lo anterior
+def _extraer_totales_pago(pagos_xml):
+    totales_xml = buscar_hijo_directo(pagos_xml, 'Totales')
+
+    if totales_xml is None:
+        return {}
+
+    return {
+        clave: valor
+        for clave, valor in totales_xml.attrib.items()
+    }
+
+# Aqui con la ayuda de los helpers de arriba construimos un diccionario de datos de un PAGO ojo aca porque pues evidentemete
+# esto solo funciona si es un pago
+def extraer_datos_pago(archivo_xml):
+    try:
+        archivo_xml.open('rb')
+        archivo_xml.seek(0)
+        raiz = ET.parse(archivo_xml).getroot()
+
+    except (ET.ParseError, FileNotFoundError, OSError) as error:
+        raise ErrorDatosPDF(
+            f'No fue posible leer el XML: {error}'
+        )
+
+    finally:
+        try:
+            archivo_xml.close()
+        except Exception:
+            pass
+
+    if not _es_cfdi_pago(raiz):
+        raise ErrorDatosPDF(
+            'El XML no es un CFDI de Pago '
+            f"(TipoDeComprobante='{raiz.get('TipoDeComprobante') or ''}')."
+        )
+
+
+    emisor = buscar_hijo_directo(raiz, 'Emisor')
+    receptor = buscar_hijo_directo(raiz, 'Receptor')
+
+    datos_emisor = {
+        'rfc': (emisor.get('Rfc') or '') if emisor is not None else '',
+        'nombre': (emisor.get('Nombre') or '') if emisor is not None else '',
+        'regimen_fiscal': (
+            emisor.get('RegimenFiscal') or ''
+        ) if emisor is not None else '',
+    }
+
+    datos_receptor = {
+        'rfc': (receptor.get('Rfc') or '') if receptor is not None else '',
+        'nombre': (receptor.get('Nombre') or '') if receptor is not None else '',
+        'regimen_fiscal': (
+            receptor.get('RegimenFiscalReceptor') or ''
+        ) if receptor is not None else '',
+        'domicilio_fiscal': (
+            receptor.get('DomicilioFiscalReceptor') or ''
+        ) if receptor is not None else '',
+        'uso_cfdi': (
+            receptor.get('UsoCFDI') or ''
+        ) if receptor is not None else '',
+    }
+
+    pagos_xml = buscar_elemento(raiz, 'Pagos')
+
+    totales_pago = {}
+    pagos = []
+
+    if pagos_xml is not None:
+        totales_pago = _extraer_totales_pago(pagos_xml)
+
+        for pago_xml in pagos_xml:
+            if nombre_etiqueta(pago_xml) != 'Pago':
+                continue
+            pagos.append(_extraer_pago(pago_xml))
+
+
+    timbre = buscar_elemento(raiz, 'TimbreFiscalDigital')
+
+    sello_cfd = ''
+    sello_sat = ''
+    certificado_sat = ''
+    uuid = ''
+    fecha_timbrado = ''
+
+    if timbre is not None:
+        sello_cfd = timbre.get('SelloCFD') or ''
+        sello_sat = timbre.get('SelloSAT') or ''
+        certificado_sat = timbre.get('NoCertificadoSAT') or ''
+        uuid = timbre.get('UUID') or ''
+        fecha_timbrado = timbre.get('FechaTimbrado') or ''
+
+    return {
+        'uuid': uuid,
+        'fecha': raiz.get('Fecha') or '',
+        'fecha_timbrado': fecha_timbrado,
+        'serie': raiz.get('Serie') or '',
+        'folio': raiz.get('Folio') or '',
+        'moneda': raiz.get('Moneda') or '',
+        'lugar_expedicion': raiz.get('LugarExpedicion') or '',
+        'exportacion': raiz.get('Exportacion') or '',
+
+        'emisor': datos_emisor,
+        'receptor': datos_receptor,
+
+        'totales_pago': totales_pago,
+        'pagos': pagos,
+
+        'sello_cfd': sello_cfd or (raiz.get('Sello') or ''),
+        'sello_sat': sello_sat,
+        'no_certificado': raiz.get('NoCertificado') or '',
+        'no_certificadoSAT': certificado_sat,
+        'cadena_original': '',
+    }
+
+# y ya de aqui lo mandamos a la vista (la informacion que se saco en el anterior ) pero ya bonita y formateada
+def preparar_datos_pdf_pago(factura):
+    detalles = extraer_datos_pago(factura.archivo_xml)
+
+    pagos = detalles.get('pagos') or []
+    primer_pago = pagos[0] if pagos else None
+
+    documentos = (primer_pago or {}).get('documentos') or []
+    primer_docto = documentos[0] if documentos else None
+
+    totales = detalles.get('totales_pago') or {}
+
+    resumen_pago = {}
+    if primer_pago is not None:
+        resumen_pago = {
+            'fecha_pago': primer_pago.get('fecha_pago') or '',
+            'forma_pago': primer_pago.get('forma_pago') or '',
+            'moneda': primer_pago.get('moneda') or '',
+            'monto': primer_pago.get('monto'),
+            'tipo_cambio': primer_pago.get('tipo_cambio') or '1',
+        }
+
+    resumen_docto = {}
+    if primer_docto is not None:
+        resumen_docto = {
+            'uuid_documento': primer_docto.get('id_documento') or '',
+            'serie': primer_docto.get('serie') or '',
+            'folio': primer_docto.get('folio') or '',
+            'moneda': primer_docto.get('moneda') or '',
+            'num_parcialidad': primer_docto.get('num_parcialidad') or '0',
+            'imp_saldo_ant': primer_docto.get('imp_saldo_ant'),
+            'imp_pagado': primer_docto.get('imp_pagado'),
+            'imp_saldo_insoluto': primer_docto.get('imp_saldo_insoluto'),
+        }
+
+    data = {
+
+        'uuid': factura.uuid,
+        'rfc_emisor': factura.rfc_emisor,
+        'nombre_emisor': factura.nombre_emisor or '',
+        'regimen_fiscal_emisor': (
+            factura.regimen_fiscal_emisor or ''
+        ),
+        'rfc_receptor': factura.rfc_receptor,
+        'nombre_receptor': factura.nombre_receptor or '',
+        'regimen_fiscal_receptor': (
+            factura.regimen_fiscal_receptor or ''
+        ),
+        'codigo_postal': (
+            factura.domicilio_fiscal_receptor or ''
+        ),
+        'uso_cfdi': factura.uso_cfdi or '',
+        'fecha': factura.fecha_emision,
+        'fecha_timbrado': factura.fecha_timbrado,
+        'moneda': factura.moneda or '',
+        'lugar_expedicion': factura.lugar_expedicion or '',
+
+  
+        'subtotal': Decimal('0'),
+        'total': Decimal('0'),
+
+
+        'tipo_comprobante': 'P',
+
+        'monto_total_pagos': convertir_decimal(
+            totales.get('MontoTotalPagos')
+        ),
+        'totales_pago': totales,  
+
+        'pagos': pagos,            
+        'pago': resumen_pago,     
+        'documento': resumen_docto,  
+        'sello_cfd': detalles.get('sello_cfd', ''),
+        'sello_sat': detalles.get('sello_sat', ''),
+        'no_certificado': detalles.get('no_certificado', ''),
+        'no_certificadoSAT': detalles.get('no_certificadoSAT', ''),
+        'cadena_original': '',
+
+        'detalles_xml': detalles,
+    }
+
+    return data
+

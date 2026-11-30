@@ -566,31 +566,18 @@
                         </td>
 
                         <td>
-
-                            {% if cfdi.tipo_comprobante == 'I' or cfdi.tipo_comprobante == 'E' %}
-
+                            {% if cfdi.tipo_comprobante == 'I' or cfdi.tipo_comprobante == 'E' or cfdi.tipo_comprobante == 'P' %}
                             <button type="button"
-
                                     class="sv-btn sv-btn-danger sv-btn-icon btn-ver-pdf"
-
                                     data-url="{% url 'boveda_xml:generar_cfdi' cfdi.id %}"
-
                                     data-uuid="{{ cfdi.uuid }}"
-
                                     title="Visualizar representación PDF"
-
                                     aria-label="Visualizar PDF del CFDI {{ cfdi.uuid }}">
-
                                 <i class="fa-solid fa-file-pdf"></i>
-
                             </button>
-
                             {% else %}
-
                             <span class="sv-cell-subtitle">No aplica</span>
-
                             {% endif %}
-
                         </td>
 
                         <td>
