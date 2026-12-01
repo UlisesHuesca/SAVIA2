@@ -86,12 +86,7 @@ class Command(BaseCommand):
 
         while True:
 
-            lote = list(
-                pendientes
-                .filter(pk__gt=ultimo_id)
-                .order_by("pk")
-                .values_list("pk", "uuid")[:tamano_lote]
-            )
+            lote = list(pendientes.filter(pk__gt=ultimo_id).order_by("pk").values_list("pk", "uuid")[:tamano_lote])
 
             if not lote:
                 break
