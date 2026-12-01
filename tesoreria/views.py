@@ -63,7 +63,7 @@ from xml.sax.saxutils import escape
 
 
 from datetime import date, datetime, timedelta, time as datetime_time
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import decimal
 import os
 import io
@@ -1611,6 +1611,8 @@ def matriz_pagos(request):
             # =====================================================
 
             inicio_historicos = time.perf_counter()
+            cero = Decimal('0')
+            centavos = Decimal('0.01')
 
             # Recuperar los campos comerciales definidos en compras/utils.py
             campos_afectacion = tuple(Compra._meta.get_field(campo).attname for campo in CAMPOS_COMERCIALES_OC)
@@ -1621,7 +1623,7 @@ def matriz_pagos(request):
             # Identificar las OC que históricamente fueron devueltas
             ids_devueltas = (Compra.history.filter(id__in=ids_oc, regresar_oc=True,).order_by().values_list('id', flat=True).distinct())
 
-            # Recuperar masivamente sus registros históricos
+            # Recuperar masivamente los registros históricos
             historicos = (Compra.history.filter(id__in=ids_devueltas).exclude(history_type='-').order_by('id', 'history_date', 'history_id')
                 .values(
                     'id',
@@ -1650,36 +1652,57 @@ def matriz_pagos(request):
 
                     devoluciones_oc[compra_id] = 0
 
-                # Identificar el momento de devolución
-                if historico['regresar_oc'] and (anterior is None or not anterior['regresar_oc']):
+                # Detectar devolución
+                if historico['regresar_oc'] and (
+                    anterior is None
+                    or not anterior['regresar_oc']
+                ):
+
                     devolucion = historico
 
-                # Identificar la finalización de la corrección
-                elif (devolucion is not None and not historico['regresar_oc'] and historico['complete']):
+                # Detectar finalización de la corrección
+                elif (
+                    devolucion is not None
+                    and not historico['regresar_oc']
+                    and historico['complete']
+                ):
 
-                    # Comparar los campos comerciales
-                    hubo_cambios = any(
-                        historico[campo] != devolucion[campo]
-                        for campo in campos_afectacion
+                    # Importe anterior a la corrección
+                    total_anterior = (
+                        (devolucion['costo_oc'] or cero)
+                        + (devolucion['impuestos'] or cero)
+                        - (devolucion['retencion'] or cero)
+                        + (devolucion['costo_fletes'] or cero)
                     )
 
-                    # Contabilizar una devolución con afectación
-                    if hubo_cambios:
-                        devoluciones_oc[compra_id] += 1
+                    # Importe posterior a la corrección
+                    total_nuevo = (
+                        (historico['costo_oc'] or cero)
+                        + (historico['impuestos'] or cero)
+                        - (historico['retencion'] or cero)
+                        + (historico['costo_fletes'] or cero)
+                    )
+
+                    misma_moneda = (
+                        historico['moneda_id'] == devolucion['moneda_id']
+                        and historico['moneda_id'] is not None
+                    )
+
+                    if misma_moneda:
+
+                        diferencia = (total_nuevo - total_anterior).quantize(
+                            centavos,
+                            rounding=ROUND_HALF_UP,
+                        )
+
+                        # Contabilizar únicamente afectaciones económicas
+                        if diferencia != cero:
+
+                            devoluciones_oc[compra_id] += 1
 
                     devolucion = None
 
                 anterior = historico
-
-            #logger.info(
-            #    'XLSXWRITER PAGOS | '
-            #    'OC devueltas=%s | '
-            #    'Devoluciones con afectación=%s | '
-            #    'Tiempo históricos=%.2f s',
-            #    len(devoluciones_oc),
-            #    sum(devoluciones_oc.values()),
-            #    time.perf_counter() - inicio_historicos,
-            #)
                             
            
             return convert_excel_matriz_pagos_xlsxwriter(pagos_excel, devoluciones_oc=devoluciones_oc,)
