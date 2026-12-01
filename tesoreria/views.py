@@ -26,7 +26,7 @@ from compras.models import ArticuloComprado, Compra, TipoPrioridad
 from compras.forms import EvidenciaForm, CategoriaEvidencia
 from compras.filters import CompraFilter
 from compras.views import dof, attach_oc_pdf, attach_antisoborno_pdf, attach_codigo_etica_pdf, attach_aviso_privacidad_pdf, attach_politica_proveedor, generar_pdf_nueva #convert_excel_matriz_compras
-from compras.utils import obtener_correcciones_oc
+from compras.utils import obtener_correcciones_oc, CAMPOS_COMERCIALES_OC
 from dashboard.models import Subproyecto, Producto_Calidad
 from utils.email_theme import obtener_tema_correo
 from .models import Pago, Cuenta, Facturas, Comprobante_saldo_favor, Saldo_Cuenta, Tipo_Pago, Complemento_Pago, EstadoCuenta
@@ -1605,9 +1605,84 @@ def matriz_pagos(request):
                 'viatico__colaborador__staff__staff',
                 'viatico__gerente__staff__staff',
             )
+
+            # =====================================================
+            # CONTABILIZAR DEVOLUCIONES CON AFECTACIÓN COMERCIAL
+            # =====================================================
+
+            inicio_historicos = time.perf_counter()
+
+            # Recuperar los campos comerciales definidos en compras/utils.py
+            campos_afectacion = tuple(Compra._meta.get_field(campo).attname for campo in CAMPOS_COMERCIALES_OC)
+
+            # Identificar las OC incluidas en el reporte de pagos
+            ids_oc = (pagos.filter(oc_id__isnull=False).order_by().values_list('oc_id', flat=True).distinct())
+
+            # Identificar las OC que históricamente fueron devueltas
+            ids_devueltas = (Compra.history.filter(id__in=ids_oc, regresar_oc=True,).order_by().values_list('id', flat=True).distinct())
+
+            # Recuperar masivamente sus registros históricos
+            historicos = (Compra.history.filter(id__in=ids_devueltas).exclude(history_type='-').order_by('id', 'history_date', 'history_id')
+                .values(
+                    'id',
+                    'regresar_oc',
+                    'complete',
+                    *campos_afectacion,
+                )
+            )
+
+            devoluciones_oc = {}
+
+            oc_actual = None
+            anterior = None
+            devolucion = None
+
+            for historico in historicos.iterator(chunk_size=2000):
+
+                compra_id = historico['id']
+
+                # Reiniciar variables al cambiar de OC
+                if compra_id != oc_actual:
+
+                    oc_actual = compra_id
+                    anterior = None
+                    devolucion = None
+
+                    devoluciones_oc[compra_id] = 0
+
+                # Identificar el momento de devolución
+                if historico['regresar_oc'] and (anterior is None or not anterior['regresar_oc']):
+                    devolucion = historico
+
+                # Identificar la finalización de la corrección
+                elif (devolucion is not None and not historico['regresar_oc'] and historico['complete']):
+
+                    # Comparar los campos comerciales
+                    hubo_cambios = any(
+                        historico[campo] != devolucion[campo]
+                        for campo in campos_afectacion
+                    )
+
+                    # Contabilizar una devolución con afectación
+                    if hubo_cambios:
+                        devoluciones_oc[compra_id] += 1
+
+                    devolucion = None
+
+                anterior = historico
+
+            #logger.info(
+            #    'XLSXWRITER PAGOS | '
+            #    'OC devueltas=%s | '
+            #    'Devoluciones con afectación=%s | '
+            #    'Tiempo históricos=%.2f s',
+            #    len(devoluciones_oc),
+            #    sum(devoluciones_oc.values()),
+            #    time.perf_counter() - inicio_historicos,
+            #)
                             
            
-            return convert_excel_matriz_pagos_xlsxwriter(pagos_excel)
+            return convert_excel_matriz_pagos_xlsxwriter(pagos_excel, devoluciones_oc=devoluciones_oc,)
         elif 'btnReporteXML' in request.POST:
             fecha_inicio = parse_date(request.POST.get('fecha_inicio'))
             fecha_fin = parse_date(request.POST.get('fecha_fin'))
@@ -5464,7 +5539,7 @@ def convert_excel_matriz_pagos(pagos):
 logger = logging.getLogger(__name__)
 
 
-def convert_excel_matriz_pagos_xlsxwriter(pagos):
+def convert_excel_matriz_pagos_xlsxwriter(pagos,  devoluciones_oc=None,):
 
     inicio_total = time.perf_counter()
     inicio_filas = time.perf_counter()
@@ -5596,6 +5671,7 @@ def convert_excel_matriz_pagos_xlsxwriter(pagos):
         'Tiene Facturas',
         'Cuenta',
         'Comprador',
+        'Correcciones'
     ]
 
     for col_num, columna in enumerate(columns):
@@ -5606,6 +5682,7 @@ def convert_excel_matriz_pagos_xlsxwriter(pagos):
     ws.set_column('H:K', 24)
     ws.set_column('L:O', 18)
     ws.set_column('T:U', 22)
+    ws.set_column('V:V', 28)
 
     ws.freeze_panes(1, 0)
 
@@ -5660,6 +5737,7 @@ def convert_excel_matriz_pagos_xlsxwriter(pagos):
 
             compra = pago.oc
             orden = compra.req.orden
+            cantidad_devoluciones = devoluciones_oc.get(compra.id, 0,)
 
             folio = f'OC{compra.folio}'
             distrito = orden.distrito.nombre
@@ -5844,6 +5922,7 @@ def convert_excel_matriz_pagos_xlsxwriter(pagos):
             tiene_facturas,
             cuenta,
             comprador,
+            cantidad_devoluciones,
         ]
 
         # ================================================
