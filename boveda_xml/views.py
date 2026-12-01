@@ -17,6 +17,7 @@ from .forms import CargaMasivaXMLForm
 from .models import CFDI
 from .services.parser_cfdi import CFDIError, parsear_cfdi
 from .services.datos_pdf import preparar_datos_pdf, preparar_datos_pdf_pago, ErrorDatosPDF
+from .services.notificaciones import notificar_carga_xml
 
 from user.decorators import perfil_seleccionado_required
 from dashboard.models import Profile
@@ -314,6 +315,7 @@ def carga_masiva_xml(request):
 
     if guardados:
         messages.success(request, f'Se guardaron correctamente {guardados} XML.',)
+        notificar_carga_xml(guardados, usuario)
 
     if rechazados:
         messages.warning(request, f'Se rechazaron {rechazados} XML.',)
