@@ -3140,7 +3140,7 @@ def matriz_facturas_nomodal(request, pk):
         'facturas':facturas,
         'compra':compra,
         'evidencias': evidencias,
-        'correcciones_oc': obtener_correcciones_oc(compra),
+        'correcciones_oc': obtener_correcciones_oc(compra, solo_afectacion=True,),
         'puede_subir_evidencia': True,  # Sustituir por permiso real
         'form_evidencia':form_evidencia,
         }
