@@ -7,6 +7,47 @@
 {% block title %}{% if not acceso_completo %} Búsqueda XML {% else %} Bóveda SAVIA XML {% endif %}{% endblock %}
 
 {% block content %}
+<style>
+    .sv-input-group input[type="file"].form-control {
+        padding: 0;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+    }
+
+    .sv-input-group input[type="file"].form-control::file-selector-button {
+        height: 100%;
+        margin: 0;
+        margin-inline-end: 1rem; 
+        padding: 0.5rem 1.2rem; 
+        background-color: #f8f9fa;
+        border: none;
+        border-right: 1px solid #dee2e6; 
+        border-radius: 0;
+        font-weight: 500;
+        color: #495057;
+        cursor: pointer;
+        transition: background-color 0.15s ease-in-out;
+    }
+
+    .sv-input-group input[type="file"].form-control::file-selector-button:hover {
+        background-color: #e9ecef;
+    }
+
+    .sv-input-group input[type="file"].form-control::-webkit-file-upload-button {
+        height: 100%;
+        margin: 0;
+        margin-inline-end: 1rem;
+        padding: 0.5rem 1.2rem;
+        background-color: #f8f9fa;
+        border: none;
+        border-right: 1px solid #dee2e6;
+        border-radius: 0;
+        font-weight: 500;
+        color: #495057;
+        cursor: pointer;
+    }
+</style>
 
 <main class="sv-page sv-page-with-navbar">
 
@@ -111,66 +152,43 @@
 
         </div>
 
+
         <div class="sv-card-body">
-
             <form method="post"
-
                   enctype="multipart/form-data"
-
                   action="{% url 'boveda_xml:carga_masiva_xml' %}">
-
                 {% csrf_token %}
-
-                <div class="row g-3 align-items-center">
-
+                
+                <div class="row g-2 align-items-center">
                     <div class="col-12 col-lg-9">
-
                         <div class="sv-input-group input-group">
-
                             <span class="input-group-text">
-
                                 <i class="fa-solid fa-file-code"></i>
-
                             </span>
-
                             {% render_field form_carga.archivos_xml class+="form-control" aria-label="Seleccionar archivos XML" %}
-
                         </div>
-
-                        <span class="sv-cell-subtitle mt-2">
-
-                            Puedes seleccionar varios archivos XML al mismo tiempo.
-
-                        </span>
-
-                        {% if form_carga.archivos_xml.errors %}
-
-                        <div class="text-danger small mt-2">
-
-                            {{ form_carga.archivos_xml.errors }}
-
-                        </div>
-
-                        {% endif %}
-
                     </div>
-
+                    
                     <div class="col-12 col-lg-3 d-grid">
-
-                        <button type="submit" class="sv-btn sv-btn-success">
-
+                        <button type="submit" class="sv-btn sv-btn-success h-100">
                             <i class="fa-solid fa-cloud-arrow-up"></i>
-
                             Cargar XML
-
                         </button>
-
                     </div>
-
                 </div>
 
+                <div class="mt-2">
+                    <span class="sv-cell-subtitle">
+                        Puedes seleccionar varios archivos XML al mismo tiempo.
+                    </span>
+                    {% if form_carga.archivos_xml.errors %}
+                    <div class="text-danger small mt-2">
+                        {{ form_carga.archivos_xml.errors }}
+                    </div>
+                    {% endif %}
+                </div>
+                
             </form>
-
         </div>
 
     </section>
