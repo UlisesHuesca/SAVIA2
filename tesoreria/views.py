@@ -5749,6 +5749,7 @@ def convert_excel_matriz_pagos_xlsxwriter(pagos,  devoluciones_oc=None,):
         tipo_de_cambio = ''
         tiene_facturas = 'No'
         comprador = 'NA'
+        cantidad_devoluciones = 0  # NUEVA LÍNEA
 
         cuenta = (pago.cuenta.cuenta if pago.cuenta_id and pago.cuenta else '')
 
