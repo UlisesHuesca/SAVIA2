@@ -1,9 +1,10 @@
-
+import os
+from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
 from boveda_xml.models import CFDI
-from tesoreria.models import Facturas
+from tesoreria.models import Facturas, Complemento_Pago
 from gastos.models import Factura
 from viaticos.models import Viaticos_Factura
 
@@ -22,32 +23,37 @@ class Command(BaseCommand):
             action="store_true",
             help="Identifica relaciones sin modificar la BD.",
         )
+        parser.add_argument(
+            "--verbose",
+            action="store_true",
+            help="Imprime el resultado de cada CFDI procesado .",
+        )
 
     def handle(self, *args, **options):
 
-        simular = options["simular"]
-        tamano_lote = 500
+        self.simular = options["simular"]
+        self.verbose = options["verbose"]
+        self.tamano_lote = 500
 
-        modelos = [
+        self.modelos = [
             ("compras", "factura_compra", Facturas, "uuid"),
             ("gastos", "factura_gasto", Factura, "uuid"),
             ("viaticos", "factura_viatico", Viaticos_Factura, "uuid"),
         ]
 
-        resultados = {
+        self.resultados = {
             "revisados": 0,
             "compras": 0,
             "gastos": 0,
             "viaticos": 0,
+            "complementos_enlazados": 0,
+            "complementos_enriquecidos": 0,
+            "complementos_creados": 0,
             "sin_coincidencia": 0,
             "conflictos": 0,
             "omitidos": 0,
             "errores": 0,
         }
-
-        # --------------------------------------------------
-        # 1. Identificar CFDI pendientes
-        # --------------------------------------------------
 
         pendientes = (
             CFDI.objects
@@ -55,224 +61,472 @@ class Command(BaseCommand):
                 factura_compra__isnull=True,
                 factura_gasto__isnull=True,
                 factura_viatico__isnull=True,
+                factura_pago__isnull=True,
             )
             .exclude(uuid__isnull=True)
             .exclude(uuid="")
         )
 
-        total_cfdi = CFDI.objects.count()
-        total_pendientes = pendientes.count()
+        # total_pendientes = pendientes.count()
 
         self.stdout.write(
-            f"Total CFDI en Bóveda: {total_cfdi}"
+            f"Total CFDI en Bóveda: {CFDI.objects.count()}"
         )
 
         self.stdout.write(
-            f"CFDI pendientes de vincular: {total_pendientes}"
+            f"CFDI pendientes de vincular: {pendientes.count()}"
         )
 
-        if simular:
+        if self.simular:
             self.stdout.write(
                 self.style.WARNING(
                     "MODO SIMULACIÓN - No se guardarán cambios."
                 )
             )
 
+        self.stdout.write(self.style.HTTP_INFO(
+            "\n-- Procesamiento de los CFDI de Ingreso/Egreso/Nomina/Traslado ---"
+        ))
+
+        self._procesar_fase(pendientes.exclude(tipo_comprobante="P"))
+
+        self.stdout.write(self.style.HTTP_INFO(
+            "\n-- Procesamiento de los CFDI de Pago ---"
+        ))
+
+        self._procesar_fase(pendientes.filter(tipo_comprobante="P"))
+
+        self._imprimir_resumen()
+
         # --------------------------------------------------
         # 2. Procesar todos los CFDI por lotes
         # --------------------------------------------------
 
+        # ultimo_id = 0
+
+        # while True:
+
+        #     lote = list(
+        #         pendientes
+        #         .filter(pk__gt=ultimo_id)
+        #         .order_by("pk")
+        #         .values_list("pk", "uuid")[:tamano_lote]
+        #     )
+
+        #     if not lote:
+        #         break
+
+        #     ultimo_id = lote[-1][0]
+
+        #     # UUID que buscaremos en los tres modelos.
+        #     uuids = {
+        #         normalizar_uuid(uuid)
+        #         for _, uuid in lote
+        #         if normalizar_uuid(uuid)
+        #     }
+
+        #     # Incluimos las representaciones originales
+        #     # para evitar diferencias simples de formato.
+        #     uuids_busqueda = set(uuids)
+
+        #     for _, uuid in lote:
+        #         if uuid:
+        #             uuids_busqueda.add(str(uuid).strip())
+
+        #     # ------------------------------------------------
+        #     # 3. Buscar facturas existentes
+        #     # ------------------------------------------------
+
+        #     coincidencias = {}
+
+        #     for modulo, campo, modelo, campo_uuid in modelos:
+
+        #         facturas = (
+        #             modelo.objects
+        #             .filter(**{
+        #                 f"{campo_uuid}__in": uuids_busqueda
+        #             })
+        #             .values_list("pk", campo_uuid)
+        #         )
+
+        #         for factura_id, uuid_factura in facturas:
+
+        #             uuid_normalizado = normalizar_uuid(
+        #                 uuid_factura
+        #             )
+
+        #             coincidencias.setdefault(
+        #                 uuid_normalizado, []
+        #             ).append(
+        #                 (modulo, campo, factura_id)
+        #             )
+
+        #     # ------------------------------------------------
+        #     # 4. Vincular CFDI
+        #     # ------------------------------------------------
+
+        #     for cfdi_id, uuid in lote:
+
+        #         resultados["revisados"] += 1
+
+        #         encontrados = coincidencias.get(
+        #             normalizar_uuid(uuid), []
+        #         )
+
+        #         if not encontrados:
+        #             resultados["sin_coincidencia"] += 1
+        #             continue
+
+        #         if len(encontrados) > 1:
+
+        #             resultados["conflictos"] += 1
+
+        #             self.stdout.write(
+        #                 self.style.WARNING(
+        #                     f"CONFLICTO UUID={uuid}: "
+        #                     f"{len(encontrados)} coincidencias."
+        #                 )
+        #             )
+        #             continue
+
+        #         modulo, campo, factura_id = encontrados[0]
+
+        #         try:
+
+        #             with transaction.atomic():
+
+        #                 # Bloqueo del CFDI para evitar
+        #                 # dos vinculaciones simultáneas.
+        #                 cfdi = (
+        #                     CFDI.objects
+        #                     .select_for_update()
+        #                     .get(pk=cfdi_id)
+        #                 )
+
+        #                 # Revalidar las tres relaciones.
+        #                 if (
+        #                     cfdi.factura_compra_id is not None
+        #                     or cfdi.factura_gasto_id is not None
+        #                     or cfdi.factura_viatico_id is not None
+        #                 ):
+        #                     resultados["omitidos"] += 1
+        #                     continue
+
+        #                 # Verificar que la factura no esté
+        #                 # vinculada con otro CFDI.
+        #                 ocupada = (
+        #                     CFDI.objects
+        #                     .filter(**{campo: factura_id})
+        #                     .exclude(pk=cfdi.pk)
+        #                     .exists()
+        #                 )
+
+        #                 if ocupada:
+
+        #                     resultados["conflictos"] += 1
+
+        #                     self.stdout.write(
+        #                         self.style.WARNING(
+        #                             f"Factura ya ocupada: "
+        #                             f"UUID={uuid}"
+        #                         )
+        #                     )
+        #                     continue
+
+        #                 if not simular:
+
+        #                     setattr(
+        #                         cfdi,
+        #                         f"{campo}_id",
+        #                         factura_id
+        #                     )
+
+        #                     cfdi.save(
+        #                         update_fields=[campo]
+        #                     )
+
+        #             resultados[modulo] += 1
+
+        #         except Exception as error:
+
+        #             resultados["errores"] += 1
+
+        #             self.stderr.write(
+        #                 f"ERROR UUID={uuid}: {error}"
+        #             )
+
+        # # --------------------------------------------------
+        # # 5. Resumen final
+        # # --------------------------------------------------
+
+        # self.stdout.write("")
+        # self.stdout.write(
+        #     self.style.SUCCESS(
+        #         "======= VINCULACIÓN CFDI ======="
+        #     )
+        # )
+
+        # self.stdout.write(
+        #     f"Revisados: {resultados['revisados']}"
+        # )
+
+        # self.stdout.write(
+        #     f"Compras: {resultados['compras']}"
+        # )
+
+        # self.stdout.write(
+        #     f"Gastos: {resultados['gastos']}"
+        # )
+
+        # self.stdout.write(
+        #     f"Viáticos: {resultados['viaticos']}"
+        # )
+
+        # self.stdout.write(
+        #     f"Sin coincidencia: {resultados['sin_coincidencia']}"
+        # )
+
+        # self.stdout.write(
+        #     f"Conflictos: {resultados['conflictos']}"
+        # )
+
+        # self.stdout.write(
+        #     f"Omitidos durante ejecución: {resultados['omitidos']}"
+        # )
+
+        # self.stdout.write(
+        #     f"Errores: {resultados['errores']}"
+        # )
+
+        # self.stdout.write(
+        #     "================================"
+        # )
+    
+    def _procesar_fase(self,queryset):
         ultimo_id = 0
-
         while True:
-
-            lote = list(pendientes.filter(pk__gt=ultimo_id).order_by("pk").values_list("pk", "uuid")[:tamano_lote])
-
+            lote = list(
+                queryset.filter(pk__gt=ultimo_id).order_by("pk").values_list("pk", "uuid", "tipo_comprobante")[:self.tamano_lote]
+            )
             if not lote:
                 break
 
             ultimo_id = lote[-1][0]
 
-            # UUID que buscaremos en los tres modelos.
-            uuids = {
-                normalizar_uuid(uuid)
-                for _, uuid in lote
-                if normalizar_uuid(uuid)
-            }
-
-            # Incluimos las representaciones originales
-            # para evitar diferencias simples de formato.
-            uuids_busqueda = set(uuids)
-
-            for _, uuid in lote:
+            uuids_busqueda = set()
+            for _, uuid, _ in lote:
                 if uuid:
                     uuids_busqueda.add(str(uuid).strip())
-
-            # ------------------------------------------------
-            # 3. Buscar facturas existentes
-            # ------------------------------------------------
+                    uuids_busqueda.add(normalizar_uuid(uuid))
 
             coincidencias = {}
+            for modulo, campo, modelo, campo_uuid in self.modelos:
+                for fid, u in(
+                    modelo.objects.filter(**{f"{campo_uuid}__in": uuids_busqueda}).values_list("pk", campo_uuid)
+                ):
+                    coincidencias.setdefault(normalizar_uuid(u),[]).append((modulo, campo, fid))
 
-            for modulo, campo, modelo, campo_uuid in modelos:
-
-                facturas = (
-                    modelo.objects
-                    .filter(**{
-                        f"{campo_uuid}__in": uuids_busqueda
-                    })
-                    .values_list("pk", campo_uuid)
+            complementos_por_uuid = {
+                normalizar_uuid(u): pk 
+                for u, pk in (
+                    Complemento_Pago.objects.filter(uuid__in=uuids_busqueda).values_list("uuid", "pk")
                 )
+            }
 
-                for factura_id, uuid_factura in facturas:
+            for cfdi_id, uuid, tipo in lote:
+                self.resultados["revisados"] += 1
+                uuid_norm = normalizar_uuid(uuid)
 
-                    uuid_normalizado = normalizar_uuid(
-                        uuid_factura
-                    )
-
-                    coincidencias.setdefault(
-                        uuid_normalizado, []
-                    ).append(
-                        (modulo, campo, factura_id)
-                    )
-
-            # ------------------------------------------------
-            # 4. Vincular CFDI
-            # ------------------------------------------------
-
-            for cfdi_id, uuid in lote:
-
-                resultados["revisados"] += 1
-
-                encontrados = coincidencias.get(
-                    normalizar_uuid(uuid), []
-                )
-
-                if not encontrados:
-                    resultados["sin_coincidencia"] += 1
-                    continue
-
-                if len(encontrados) > 1:
-
-                    resultados["conflictos"] += 1
-
-                    self.stdout.write(
-                        self.style.WARNING(
-                            f"CONFLICTO UUID={uuid}: "
-                            f"{len(encontrados)} coincidencias."
-                        )
+                if tipo == "P" or uuid_norm in complementos_por_uuid:
+                    self._procesar_complemento(
+                        cfdi_id, uuid, uuid_norm,
+                        complementos_por_uuid,
                     )
                     continue
 
-                modulo, campo, factura_id = encontrados[0]
+                self._procesar_factura_normal(
+                    cfdi_id, uuid, uuid_norm, coincidencias,
+                )
 
-                try:
+    def _procesar_factura_normal(self, cfdi_id, uuid, uuid_norm, coincidencias):
+        encontrados = coincidencias.get(uuid_norm, [])
 
-                    with transaction.atomic():
+        if not encontrados:
+            self.resultados["sin_coincidencia"] += 1
+            self._log(f"UUID = {uuid}: sin_coincidencia")
+            return
 
-                        # Bloqueo del CFDI para evitar
-                        # dos vinculaciones simultáneas.
-                        cfdi = (
-                            CFDI.objects
-                            .select_for_update()
-                            .get(pk=cfdi_id)
-                        )
+        if len(encontrados) > 1:
+            self.resultados["conflictos"] += 1
+            self.stdout.write(self.style.WARNING(
+                f"CONFLICTO UUID={uuid}: {len(encontrados)} coincidencias."
+            ))
+            return
 
-                        # Revalidar las tres relaciones.
-                        if (
-                            cfdi.factura_compra_id is not None
-                            or cfdi.factura_gasto_id is not None
-                            or cfdi.factura_viatico_id is not None
-                        ):
-                            resultados["omitidos"] += 1
-                            continue
+        modulo, campo, factura_id = encontrados[0]
 
-                        # Verificar que la factura no esté
-                        # vinculada con otro CFDI.
-                        ocupada = (
-                            CFDI.objects
-                            .filter(**{campo: factura_id})
-                            .exclude(pk=cfdi.pk)
-                            .exists()
-                        )
+        try:
+            with transaction.atomic():
+                cfdi = CFDI.objects.select_for_update().get(pk=cfdi_id)
 
-                        if ocupada:
+                if any(getattr(cfdi, f"{f}_id", None) for f in (
+                    "factura_compra", "factura_gasto",
+                    "factura_viatico", "factura_pago",
+                )):
+                    self.resultados["omitidos"] += 1
+                    self._log(f"UUID={uuid}: ya vinculado, se omitirá.")
+                    return
 
-                            resultados["conflictos"] += 1
+                if(CFDI.objects.filter(**{campo: factura_id}).exclude(pk=cfdi.pk).exists()):
+                    self.resultados["conflictos"] += 1
+                    self.stdout.write(self.style.WARNING(
+                        f"Factura ya ocupada : UUID={uuid} ({campo}={factura_id})"
+                    ))
+                    return
 
-                            self.stdout.write(
-                                self.style.WARNING(
-                                    f"Factura ya ocupada: "
-                                    f"UUID={uuid}"
-                                )
-                            )
-                            continue
+                if not self.simular:
+                    setattr(cfdi, f"{campo}_id", factura_id)
+                    cfdi.save(update_fields=[campo])
 
-                        if not simular:
+            self.resultados[modulo] += 1
+            self._log(f"UUID={uuid} → {modulo} #{factura_id}")
 
-                            setattr(
-                                cfdi,
-                                f"{campo}_id",
-                                factura_id
-                            )
+        except Exception as error:
+            self.resultados["errores"] += 1
+            self.stderr.write(f"ERROR UUID={uuid}: {error}")
 
-                            cfdi.save(
-                                update_fields=[campo]
-                            )
 
-                    resultados[modulo] += 1
+    def _procesar_complemento(self, cfdi_id, uuid, uuid_norm, complementos_por_uuid):
+        try:
+            with transaction.atomic():
+                cfdi = CFDI.objects.select_for_update().get(pk=cfdi_id)
 
-                except Exception as error:
+                if cfdi.factura_pago_id is not None:
+                    self.resultados["omitidos"] += 1
+                    self._log(f"UUID = {uuid}: complemento ya vinculado, omitido")
+                    return
 
-                    resultados["errores"] += 1
+                doctos = cfdi.doctos_relacionados
+                if not doctos:
+                    self.resultados["sin_coincidencia"] += 1
+                    self.stdout.write(self.style.WARNING(
+                        f"UUID={uuid}: sin Doctorelacionado en XML."
+                    ))
+                    return
 
-                    self.stderr.write(
-                        f"ERROR UUID={uuid}: {error}"
-                    )
+                facturas_ids = set()
 
-        # --------------------------------------------------
-        # 5. Resumen final
-        # --------------------------------------------------
+                for fid in (Facturas.objects.filter(uuid__in=doctos).values_list("pk",flat=True)):
+                    facturas_ids.add(fid)
 
-        self.stdout.write("")
-        self.stdout.write(
-            self.style.SUCCESS(
-                "======= VINCULACIÓN CFDI ======="
+                for fid in(CFDI.objects.filter(tipo_comprobante="I",uuid__in=doctos,factura_compra_isnull= False,)):
+                    if fid:
+                        facturas_ids.add(fid)
+
+                if not facturas_ids:
+                    self.resultados["sin_coincidencia"] += 1
+                    self.stdout.write(self.style.WARNING(
+                        f"UUID={uuid}: doctos {doctos} sin factura resoluble"
+                    ))
+                    return
+            facturas_qs = Facturas.objects.filter(pk_in=facturas_ids)
+
+            existente_pk = complementos_por_uuid.get(uuid_norm)
+            if existente_pk:
+                if(
+                    CFDI.objects
+                    .filter(factura_pago_id=existente_pk)
+                    .exclude(pk=cfdi.pk)
+                    .exists()
+                ):
+                    self.resultados["conflictos"] += 1
+                    self.stdout.write(self.style.WARNING(
+                        f"Complemento ya ocupado por otro CFDI: UUID={uuid}"
+                    ))
+                    return
+
+                if self.simular:
+                    self.resultados["complementos_enlazados"] += 1
+                    self._log(f"UUID={uuid} (simulado) → complemento #{existente_pk}")
+                    return
+
+                cfdi.factura_pago_id = existente_pk
+                cfdi.save(update_fields=["factura_pago"])
+
+                comp = Complemento_Pago.objects.get(pk=existente_pk)
+
+                if comp.facturas.count() == 0:
+                    comp.facturas.set(facturas_qs)
+                    self.resultados["complementos_enriquecidos"] += 1
+                    self._log(f"UUID={uuid} → complemento #{existente_pk} (enriquecido)")
+                else:
+                    self.resultados["complementos_enlazados"] += 1
+                    self._log(f"UUID={uuid} → complemento #{existente_pk}")
+                return
+
+            if self.simular:
+                self.resultados["complementos_creados"] += 1
+                self._log(
+                    f"UUID={uuid} (simulado) → crear complemento"
+                    f"con facturas {sorted(facturas_ids)}"
+                )
+                return
+
+            comp = Complemento_Pago.objects.create(
+                uuid=cfdi.uuid,
+                fecha_timbrado=cfdi.fecha_timbrado,
+                subido_por=cfdi.subido_por,
+                fecha_subido=cfdi.fecha_subido.date() if cfdi.fecha_subido else None,
+                hora_subido=cfdi.fecha_subido.time() if cfdi.fecha_subido else None,
             )
-        )
 
-        self.stdout.write(
-            f"Revisados: {resultados['revisados']}"
-        )
+            if cfdi.archivo_xml:
+                with cfdi.archivo_xml.open("rb") as src:
+                    nombre = os.path.basename(cfdi.archivo_xml.name)
+                    comp.complemento_xml.save(
+                        nombre, ContentFile(src.read()), save=False,
+                    )
+                comp.save(update_fields=["complemento_xml"])
 
-        self.stdout.write(
-            f"Compras: {resultados['compras']}"
-        )
+            comp.facturas.set(facturas_qs)
 
-        self.stdout.write(
-            f"Gastos: {resultados['gastos']}"
-        )
+            cfdi.factura_pago = comp
+            cfdi.save(update_fields=["factura_pago"])
 
-        self.stdout.write(
-            f"Viáticos: {resultados['viaticos']}"
-        )
+            self.resultados["complementos_creados"] += 1
+            self._log(
+                f"UUID={uuid} → complemento #{comp.pk} creado "
+                f"con facturas {sorted(facturas_ids)}"
+            )
 
-        self.stdout.write(
-            f"Sin coincidencia: {resultados['sin_coincidencia']}"
-        )
+        except Exception as error:        
+            self.resultados["errores"] += 1
+            self.stderr.write(f"ERROR complemento UUID={uuid}: {error}")
 
-        self.stdout.write(
-            f"Conflictos: {resultados['conflictos']}"
-        )
 
-        self.stdout.write(
-            f"Omitidos durante ejecución: {resultados['omitidos']}"
-        )
+    def _log(self, mensaje):
+        if self.verbose:
+            self.stdout.write(f" . {mensaje}")
 
-        self.stdout.write(
-            f"Errores: {resultados['errores']}"
-        )
+    def _imprimir_resumen(self):
+        r = self.resultados
+        self.stdout.write("")
+        self.stdout.write(self.style.SUCCESS(
+            "=========== VINCULACION CFDI=============="
+        ))
 
-        self.stdout.write(
-            "================================"
-        )
+        for etiqueta, clave in [
+            ("Revisados", "revisados"),
+            ("Compras", "compras"),
+            ("Gastos", "gastos"),
+            ("Viaticos", "viaticos"),
+            ("Complementos enlazados", "complementos_enlazados"),
+            ("Complementos enriquecidos", "complementos_enriquecidos"),
+            ("Complementos creados", "complementos_creados"),
+            ("Sin coincidencia", "sin_coincidencia"),
+            ("Conflictos", "conflictos"),
+            ("Omitidos durante ejecucion", "omitidos"),
+            ("Errores", "errores")
+        ]:
+            self.stdout.write(f"{etiqueta}: {r[clave]}")
+        self.stdout.write("=====================================")

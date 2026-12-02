@@ -93,6 +93,16 @@
 
             </span>
 
+        {% if usuario.tipo.nombre == 'Admin' or usuario.tipo.nombre == 'SISTEMAS' %}
+            <button type="button"
+                    class="sv-btn sv-btn-outline"
+                    data-bs-toggle="modal"
+                    data-bs-target="#modalVincularCFDI">
+                <i class="fa-solid fa-link"></i>
+                Vincular CFDI
+            </button>
+        {% endif %}    
+
         </div>
 
     </header>
@@ -123,8 +133,30 @@
 
     {% endif %}
 
+    {% if vincular_cfdi_salida %}
+        <section class="sv-card mb-3" id="panelSalidaVinculacion">
+            <div class="sv-card-header">
+                <div>
+                    <h2 class="sv-card-title">
+                        <i class="fa-solid fa-terminal"></i>
+                        Salida del proceso de vinculación
+                    </h2>
+                    <p class="sv-card-subtitle">
+                        Resultado de la última ejecución del comando.
+                    </p>
+                </div>
+                <button type="button"
+                        class="btn-close"
+                        aria-label="Cerrar"
+                        onclick="document.getElementById('panelSalidaVinculacion').remove()">
+                </button>
+            </div>
+            <div class="sv-card-body">
+                <pre style="background:#0b0b0b;color:#32d74b;padding:1rem;border-radius:6px;overflow:auto;max-height:500px;font-size:0.78rem;line-height:1.4;margin:0;">{{ vincular_cfdi_salida }}</pre>
+            </div>
+        </section>
+    {% endif %}
   
-    
 
     {% if usuario.tipo.nombre == 'CONTADOR' or usuario.tipo.nombre == 'SUPERINTENDENCIA_CONTABILIDAD' %}
 
@@ -604,51 +636,37 @@
                                 <!-- CFDI relacionado con Compras -->
 
                                 <div class="d-flex flex-column gap-1">
-
                                     <span class="badge bg-success">
-
                                         <i class="fa-solid fa-check-circle me-1"></i>
-
                                         OC {{ cfdi.factura_compra.oc.folio }}
-
                                     </span>
-
                                     <small class="text-muted">
-
                                         Factura relacionada
-
                                     </small>
-
                                 </div>
                             
                             {% else %}
 
-                            {% if usuario.tipo.comprador %}
-
-                                <!-- CFDI sin relación -->
-
-                                {% if acceso_completo %}
-
-                                    <a
-
-                                        href="{% url 'boveda_xml:relacionar-cfdi-compra' cfdi.pk %}"
-
-                                        class="sv-btn sv-btn-info sv-btn-icon"
-
-                                        title="Relacionar con orden de compra"
-
-                                    >
-
-                                        <i class="fa-solid fa-link"></i>
-
-                                    </a>
+                                {% if cfdi.tipo_comprobante == 'P' %}
+                                    <span class="sv-cell-subtitle d-block text-muted" style="font-size: 0.8rem; line-height: 1.2; max-width: 150px;">
+                                        La relación se genera de forma automática
+                                    </span>
+                                {% else %}
+                                    
+                                    {% if usuario.tipo.comprador %}
+                                        <!-- CFDI sin relación -->
+                                        {% if acceso_completo %}
+                                            <a href="{% url 'boveda_xml:relacionar-cfdi-compra' cfdi.pk %}"
+                                               class="sv-btn sv-btn-info sv-btn-icon"
+                                               title="Relacionar con orden de compra">
+                                                <i class="fa-solid fa-link"></i>
+                                            </a>
+                                        {% endif %}
+                                    {% endif %}
 
                                 {% endif %}
 
                             {% endif %}
-
-                            {% endif %}
-
                         </td>
 
                         <td>
@@ -951,6 +969,83 @@
 
     </div>
 
+</div>
+
+
+{% comment %} PRUEBAS BORRAR {% endcomment %}
+<div class="modal fade" id="modalVincularCFDI" tabindex="-1"
+     aria-labelledby="modalVincularCFDILabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+
+            <div class="modal-header">
+                <div>
+                    <h2 class="modal-title sv-card-title" id="modalVincularCFDILabel">
+                        <i class="fa-solid fa-link"></i>
+                        Vincular CFDI de la bóveda
+                    </h2>
+                    <p class="sv-card-subtitle mb-0">
+                        Proceso automático en dos fases.
+                    </p>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+
+            <div class="modal-body">
+                <p class="mb-2">Este proceso vincula los CFDI almacenados con:</p>
+                <ul class="small mb-3">
+                    <li>
+                        <strong>Fase 1 — Ingreso / Egreso / Nómina / Traslado:</strong>
+                        se relacionan con Facturas de compras, gastos y viáticos.
+                    </li>
+                    <li>
+                        <strong>Fase 2 — Pago (tipo P):</strong>
+                        se enlazan con Complementos de Pago. Si no existen, se crean
+                        a partir de los <code>DoctoRelacionado</code> del XML.
+                    </li>
+                </ul>
+
+                <div class="alert alert-warning py-2 small mb-0">
+                    <i class="fa-solid fa-triangle-exclamation me-1"></i>
+                    <strong>Simular</strong> no modifica la BD.
+                    <strong>Ejecutar (real)</strong> sí.
+                </div>
+            </div>
+
+            <div class="modal-footer">
+
+                <form method="post"
+                      action="{% url 'boveda_xml:ejecutar_vinculacion_cfdi' %}"
+                      class="d-inline">
+                    {% csrf_token %}
+                    <input type="hidden" name="simular" value="1">
+                    <button type="submit" class="sv-btn sv-btn-info">
+                        <i class="fa-solid fa-eye"></i>
+                        Simular
+                    </button>
+                </form>
+
+                <form method="post"
+                      action="{% url 'boveda_xml:ejecutar_vinculacion_cfdi' %}"
+                      class="d-inline"
+                      onsubmit="return confirm('¿Ejecutar la vinculación REAL? Se modificarán registros en la BD.');">
+                    {% csrf_token %}
+                    <input type="hidden" name="simular" value="0">
+                    <button type="submit" class="sv-btn sv-btn-danger">
+                        <i class="fa-solid fa-bolt"></i>
+                        Ejecutar (real)
+                    </button>
+                </form>
+
+                <button type="button" class="sv-btn sv-btn-outline" data-bs-dismiss="modal">
+                    <i class="fa-solid fa-xmark"></i>
+                    Cerrar
+                </button>
+
+            </div>
+
+        </div>
+    </div>
 </div>
 
 {% if usuario.tipo.nombre == 'SUPERINTENDENCIA_CONTABILIDAD' %}

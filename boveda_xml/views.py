@@ -4,13 +4,16 @@ from django.contrib import messages
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.contrib import messages
+from django.contrib.admin.views.decorators import staff_member_required
 from django.core.paginator import Paginator
 from django.core.files import File
 from django.core.files.base import ContentFile
+from django.core.management import call_command
+from django.shortcuts import redirect
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_http_methods, require_POST
-
+from io import StringIO
 
 from .filters import CFDIFilter
 from .forms import CargaMasivaXMLForm
@@ -43,6 +46,7 @@ from user.decorators import perfil_seleccionado_required
 import qrcode
 import tempfile
 import io
+
 from num2words import num2words
 
 from pathlib import PurePosixPath
@@ -101,6 +105,8 @@ def lista_cfdi(request):
     parametros = request.GET.copy()
     parametros.pop('page', None)
 
+    salida_vinculacion = request.session.pop("vincular_cfdi_salida", None)
+
     context = {
         'filtro': filtro,
         'pagina': pagina,
@@ -108,6 +114,7 @@ def lista_cfdi(request):
         'querystring': parametros.urlencode(),
         'acceso_completo': acceso_completo,
         'uuid': uuid,
+        'vincular_cfdi_salida': salida_vinculacion,
     }
 
     return render(request,'boveda_xml/lista_cfdi.html',context,)
@@ -314,8 +321,20 @@ def carga_masiva_xml(request):
             rechazados += 1
 
     if guardados:
-        messages.success(request, f'Se guardaron correctamente {guardados} XML.',)
-        notificar_carga_xml(guardados, usuario)
+        messages.success(request, f'Se guardaron correctamente {guardados} XML.')
+        enviado, error = notificar_carga_xml(guardados, usuario)
+        if error:
+            messages.success(
+                request,
+                f'{usuario.staff.staff.first_name}, se cargaron {guardados} XML '
+                f'correctamente pero el correo de notificación no fue enviado: {error}'
+            )
+        elif not enviado:
+            messages.warning(
+                request,
+                f'Se cargaron {guardados} XML pero no se encontraron correos '
+                f'configurados para TESORERIA / ADQUISICIONES.'
+            )
 
     if rechazados:
         messages.warning(request, f'Se rechazaron {rechazados} XML.',)
@@ -995,3 +1014,26 @@ def cfdi_pdf_pago(factura):
     
     return buffer
 
+
+# Pruebas de vinculacion de pago 
+@staff_member_required
+def ejecutar_vinculacion_cdfi(request):
+    if request.method != "POST":
+        return redirect("boveda_xml:lista_cfdi")
+
+    simular = request.POST.get("simular") == "1"
+    buffer = StringIO()
+
+    try:
+        call_command("vincular_cfdi", simular=simular, verbose=True,stdout=buffer,stderr=buffer,)
+        request.session["vincular_cfdi_salida"] = buffer.getvalue()
+        messages.success(
+            request, 
+            "Prueba completada"
+            if simular
+            else "Vinculacion ejecutada correctamente",
+        )
+    except Exception as exception:
+        messages.error(request, f"Error al ejecutar el comando {exception}")
+
+    return redirect("boveda_xml:lista_cfdi")
