@@ -361,26 +361,28 @@
                             <span class="sv-badge sv-badge-warning">No pagada</span>
                             {% endif %}
                         </td>
-                        <td class="sv-col-entrega">
-                            {% if compra.autorizado2 %}
-                            <span class="sv-badge sv-badge-success">Gerencia</span>
-                            {% elif compra.regresar_oc %}
-                            <span class="sv-badge sv-badge-neutral">OC devuelta</span>
-                            {% elif compra.autorizado1 == False or compra.autorizado2 == False %}
-                            <span class="sv-badge sv-badge-danger">Cancelada</span>
-                            {% elif compra.autorizado1 %}
-                            <span class="sv-badge sv-badge-primary">Superintendencia</span>
-                            {% else %}
-                            <span class="sv-badge sv-badge-warning">Pendiente</span>
-                            {% endif %}
-                        </td>
                         <td>
-                            {% if compra.entrada_completa %}
-                            <span class="sv-badge sv-badge-success">Entregada</span>
+                            {% if compra.autorizado1 == False or compra.autorizado2 == False %}
+                                <span class="sv-badge sv-badge-danger">Cancelado</span>
+                            {% elif compra.autorizado2 %}
+                                <span class="sv-badge sv-badge-success">Gerencia</span>
+                            {% elif compra.regresar_oc %}
+                                <span class="sv-badge sv-badge-neutral">OC devuelta</span>
+                            {% elif compra.autorizado1 %}
+                                <span class="sv-badge sv-badge-primary">Superintendencia</span>
                             {% else %}
-                            <span class="sv-badge sv-badge-warning">Pendiente</span>
+                                <span class="sv-badge sv-badge-warning">Pendiente</span>
                             {% endif %}
                         </td>
+                        <td class="sv-col-entrega">
+                            {% if compra.autorizado1 == False or compra.autorizado2 == False %}
+                                <span class="sv-badge sv-badge-danger">Cancelado</span>
+                            {% elif compra.entrada_completa %}
+                                <span class="sv-badge sv-badge-success">Entregada</span>
+                            {% else %}
+                                <span class="sv-badge sv-badge-warning">Pendiente</span>
+                            {% endif %}
+                        </td>       
                         <td class="sv-col-dias d-none text-center">{{ compra.dias_de_entrega|default:"—" }}</td>
                         <td class="sv-col-complemento d-none text-center js-complement-cell">
                             {% for factura in compra.facturas.all %}
@@ -452,8 +454,7 @@
                             
                         </td>
                         <td class="sv-col-acciones d-none text-center">
-                            {% if compra.pagada == False and compra.regresar_oc == False %}
-                            <button
+                            {% if compra.pagada == False and compra.regresar_oc == False and compra.autorizado1 != False and compra.autorizado2 != False %}                            <button
                                 type="button"
                                 class="sv-btn sv-btn-icon sv-btn-warning"
                                 data-bs-toggle="modal"
@@ -469,8 +470,7 @@
                             {% endif %}
                         </td>
                         <td class="sv-col-acciones d-none text-center">
-                            {% if compra.pagada == False %}
-                            <button
+                            {% if compra.pagada == False and compra.autorizado1 != False and compra.autorizado2 != False %}                            <button
                                 type="button"
                                 class="sv-btn sv-btn-icon sv-btn-danger"
                                 data-bs-toggle="modal"
