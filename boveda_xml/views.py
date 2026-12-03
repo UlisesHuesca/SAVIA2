@@ -559,6 +559,8 @@ def cfdi_pdf(factura):
     alineado_y2 = alineado_y
     line_height = 12
 
+    c.drawString(alineado_x, alineado_y, f"Folio: {data['folio']}")
+    alineado_y -= line_height
     c.drawString(alineado_x, alineado_y, f"RFC: {data['rfc_emisor']}")
     alineado_y -= line_height
     c.drawString(alineado_x, alineado_y, f"Nombre: {data['nombre_emisor']}")
@@ -834,6 +836,7 @@ def cfdi_pdf_pago(factura):
     line_height = 12
     y2 = y
 
+    c.drawString(x, y, f"Folio: {data['folio']}"); y -= line_height
     c.drawString(x, y, f"RFC: {data['rfc_emisor']}"); y -= line_height
     c.drawString(x, y, f"Nombre: {data['nombre_emisor']}"); y -= line_height
     c.drawString(x, y, f"Régimen Fiscal: {data['regimen_fiscal_emisor']}"); y -= line_height

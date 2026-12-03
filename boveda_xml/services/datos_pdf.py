@@ -190,6 +190,8 @@ def extraer_detalles_pdf(archivo_xml):
     # =========================================================
 
     return {
+        'folio': raiz.get('Folio') or 'N/A',
+
         'resultados': resultados,
 
         'iva_retenido': iva_retenido,
@@ -214,6 +216,7 @@ def preparar_datos_pdf(factura):
     data = {
         # Datos almacenados
         'uuid': factura.uuid,
+        'folio': detalles.get('folio', 'N/A'),
         'rfc_emisor': factura.rfc_emisor,
         'nombre_emisor': factura.nombre_emisor or '',
         'regimen_fiscal_emisor': (
@@ -242,7 +245,6 @@ def preparar_datos_pdf(factura):
         'lugar_expedicion': factura.lugar_expedicion or '',
         'forma_pago': factura.forma_pago or '',
         'metodo_pago': factura.metodo_pago or '',
-
         # Datos extraídos del XML
         **detalles,
     }
@@ -500,6 +502,7 @@ def preparar_datos_pdf_pago(factura):
     data = {
 
         'uuid': factura.uuid,
+        'folio': detalles.get('folio', 'N/A'),
         'rfc_emisor': factura.rfc_emisor,
         'nombre_emisor': factura.nombre_emisor or '',
         'regimen_fiscal_emisor': (
@@ -544,4 +547,6 @@ def preparar_datos_pdf_pago(factura):
     }
 
     return data
+
+
 
