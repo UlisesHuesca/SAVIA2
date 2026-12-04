@@ -1,0 +1,216 @@
+{% load static i18n %}
+<script>
+function mostrarModalInicial() {
+  return new Promise(resolve => {
+    const modalEl = document.getElementById('modalInicial');
+    const btnCerrar = document.getElementById('btnCerrarModalInicial');
+
+    if (!modalEl || !btnCerrar) {
+      resolve();
+      return;
+    }
+
+    // Los modales no deben permanecer dentro de .sv-dashboard-home porque
+    // ese contenedor crea un contexto de apilamiento por su z-index.
+    // Bootstrap coloca el backdrop directamente en body.
+    if (modalEl.parentElement !== document.body) {
+      document.body.appendChild(modalEl);
+    }
+
+    // Bootstrap 5 modal
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl, {
+      backdrop: 'static',  // no cerrar clic afuera
+      keyboard: false      // no cerrar con ESC
+    });
+
+    // cuando lo cierran, seguimos
+    const onHidden = () => {
+      modalEl.removeEventListener('hidden.bs.modal', onHidden);
+      resolve();
+    };
+    modalEl.addEventListener('hidden.bs.modal', onHidden);
+
+    // botón cerrar
+    btnCerrar.addEventListener('click', () => modal.hide(), { once: true });
+
+    modal.show();
+  });
+}
+
+document.addEventListener('DOMContentLoaded', async function () {
+   {% if usuario.tipo.proveedor_externo %}
+    if (!sessionStorage.getItem("modalInicialMostrado")) {
+    await mostrarModalInicial();
+    sessionStorage.setItem("modalInicialMostrado", "true");
+    }
+    {% endif %}
+
+
+  console.log("Ya cerraron el modal inicial, ahora sí continuo...");
+
+  // 2) Aquí ya corre lo demás (tu script de políticas, etc.)
+  console.log("Ya cerraron el modal inicial, ahora sí continuo...");
+  const iframe = document.getElementById('iframePolitica');
+  const modalElement = document.getElementById('pdfModal');
+
+  // Evita que el backdrop quede por encima del visor de políticas.
+  if (modalElement.parentElement !== document.body) {
+    document.body.appendChild(modalElement);
+  }
+
+  const modal = bootstrap.Modal.getOrCreateInstance(modalElement, {
+    backdrop: 'static',
+    keyboard: false
+  });
+  const modalTitle = document.getElementById('pdfModalLabel');
+  const btnAceptar = document.getElementById('btnAceptarPolitica');
+  const labelPolitica = document.getElementById('labelPolitica');
+  const btnVerPolitica = document.getElementById('btnVerPolitica');
+  const btnCerrarModal = document.getElementById('btnCerrarModal');
+  const btnSiguiente = document.getElementById('btnSiguiente');
+  const csrfToken = document.querySelector('.sv-dashboard-home').dataset.csrfToken;
+  btnCerrarModal.addEventListener('click', function () {
+        modal.hide();
+    });
+
+  btnSiguiente.addEventListener('click', function () {
+  indiceActual++;
+
+    if (indiceActual < politicas.length) {
+        mostrarPolitica(indiceActual);
+    } else {
+        modal.hide(); // ya no hay más políticas
+    }
+    });
+
+    btnAceptar.addEventListener('click', function () {
+        const politica = politicas[indiceActual];
+        if (!politica) return;
+
+        // 🔒 Si ya estaba aceptada, no hace nada
+        if (politica.aceptada) return;
+
+        fetch("{% url 'aceptar-politica' %}", {
+            method: 'POST',
+            headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': csrfToken
+            },
+            body: JSON.stringify({ clave: politica.clave })
+        })
+        .then(r => {
+            if (!r.ok) throw new Error("Error al aceptar política");
+            return r.json();
+        })
+        .then(() => {
+            // ✅ actualiza estado local
+            politicas[indiceActual].aceptada = true;
+
+            // ✅ feedback inmediato
+            btnAceptar.disabled = true;
+            btnAceptar.textContent = "Ya aceptada";
+            btnAceptar.classList.remove('sv-btn-primary');
+            btnAceptar.classList.add('sv-btn-success');
+        })
+        .catch(err => {
+            console.error(err);
+            alert("No se pudo registrar la aceptación");
+        });
+    });
+
+  let politicas = [];
+  let indiceActual = 0;
+
+
+  function cargarPoliticasYMostrar(forzarMostrarAunqueAceptadas = false) {
+    return fetch("{% url 'politicas-pendientes' %}")
+      .then(r => r.json())
+      .then(data => {
+        politicas = data || [];
+
+        if (politicas.length === 0) return;
+
+        const idxPendiente = politicas.findIndex(p => p.aceptada === false);
+
+        // ✅ si hay pendientes, muestra la primera pendiente
+        // ✅ si NO hay pendientes:
+        //   - si forzarMostrarAunqueAceptadas=true, muestra la primera
+        //   - si no, no hace nada
+        if (idxPendiente !== -1) {
+          indiceActual = idxPendiente;
+          mostrarPolitica(indiceActual);
+        } else if (forzarMostrarAunqueAceptadas) {
+          indiceActual = 0;
+          mostrarPolitica(indiceActual);
+        } else {
+          console.log("Todo aceptado, no se fuerza modal.");
+        }
+      })
+      .catch(err => console.error("Error politicas-pendientes:", err));
+  }
+
+  function mostrarPolitica(indice) {
+
+  if (indice >= politicas.length) {
+    modal.hide();
+    return;
+  }
+
+  const politica = politicas[indice];
+  console.log("Mostrando:", politica);
+
+  fetch(politica.url)
+    .then(res => res.json())
+    .then(data => {
+
+      // 1️⃣ Cargar el PDF
+      const pdfUrl = new URL((data.url || "").replace(/\\/g,'/'), window.location.origin).toString();
+      iframe.src = pdfUrl + "#zoom=80";
+
+      // 2️⃣ Título
+      modalTitle.textContent = politica.nombre;
+
+      // 3️⃣ Texto del label
+      const articulo = (politica.nombre === "Aviso de Privacidad" || politica.nombre === "Código de Ética") ? "el" : "la";
+      labelPolitica.textContent =
+        `Acepto haber leído y comprendido ${articulo} ${politica.nombre.toLowerCase()}.`;
+
+      // 4️⃣ 🔑 AQUÍ VA el estado del botón Aceptar
+      if (politica.aceptada) {
+        btnAceptar.disabled = true;
+        btnAceptar.textContent = "Ya aceptada";
+        btnAceptar.classList.remove('sv-btn-primary');
+        btnAceptar.classList.add('sv-btn-success');
+      } else {
+        btnAceptar.disabled = false;
+        btnAceptar.textContent = "Aceptar";
+        btnAceptar.classList.remove('sv-btn-success');
+        btnAceptar.classList.add('sv-btn-primary');
+      }
+
+      // 5️⃣ Mostrar modal (al final)
+      modal.show();
+    })
+    .catch(err => console.error("Error ver-politica:", err));
+}
+
+
+  // ✅ 1) Auto-abrir SOLO si hay pendientes
+  cargarPoliticasYMostrar(false);
+
+  // ✅ 2) Abrir desde el botón aunque todo esté aceptado
+  // (si quieres que el botón siempre muestre el modal)
+  if (btnVerPolitica) {
+    btnVerPolitica.addEventListener('click', function (e) {
+      e.preventDefault();
+      cargarPoliticasYMostrar(true);
+    });
+  }
+
+
+});
+
+
+
+
+</script>

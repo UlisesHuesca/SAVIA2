@@ -1,0 +1,37 @@
+{% load static i18n %}
+<div class="sv-dashboard-grid">
+    <div class="sv-dashboard-slot">
+        <a class="sv-dashboard-link" href="{% url 'staff' %}">
+            <div class="sv-dashboard-action">
+                <h4 class="sv-dashboard-action-title">Personal <i class="fa-solid fa-users"></i></h4> 
+                <div class="sv-dashboard-action-status"><span class="badge bg-primary">{{conteo_usuario}}</span></div>
+            </div>
+        </a>
+    </div>
+    <!--<div class="sv-dashboard-slot">
+        <a class="sv-dashboard-link" href="#">
+            <div class="sv-dashboard-action">
+                <h4 class="sv-dashboard-action-title">Personal <i class="fa-solid fa-users"></i></h4>
+                <div class="sv-dashboard-action-status">{{conteo_usuario}}</div>
+            </div>
+        </a>
+    </div>-->
+    <div class="sv-dashboard-slot">
+        <a class="sv-dashboard-link"  href="{% url 'user-profile' %}">
+            <div class="sv-dashboard-action">
+                <h4 class="sv-dashboard-action-title">Perfil</h4>
+                <div class="sv-dashboard-action-status"><span class="badge bg-secondary"><i class="fa-solid fa-user"></i></span> </div>
+            </div>
+        </a>
+    </div>
+
+    <div class="sv-dashboard-slot">
+        <a class="sv-dashboard-link" href="{% url 'solicitudes-pendientes' %}">
+            <div class="sv-dashboard-action">
+                <h4 class="sv-dashboard-action-title">{% trans "Solicitudes" %} <i class="fa-solid fa-truck-fast"></i></h4>
+                <div class="sv-dashboard-action-status">{{solicitudes_generadas}}</div>
+            </div>
+        </a>
+    </div>
+
+</div>

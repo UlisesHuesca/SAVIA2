@@ -1,0 +1,78 @@
+
+{% if usuario.tipo.tesoreria and not usuario.tipo.proveedor_externo %}
+
+    {% include 'partials/dashboard/tesoreria.html' %}
+
+{% else %}
+
+    <!-- BOTONES PRINCIPALES -->
+
+    {% if usuario.tipo.comprador == True %}
+
+        {% include 'partials/dashboard/compras.html' %}
+
+    {% else %}
+
+        {% if usuario.tipo.proveedor_externo == False %}
+
+            {% if usuario.tipo.subdirector %}
+
+                {% include 'partials/dashboard/subdireccion.html' %}
+
+            {% elif usuario.tipo.oc_gerencia and not usuario.tipo.subdirector %}
+
+                {% include 'partials/dashboard/gerencia.html' %}
+
+            {% elif usuario.tipo.superintendente and usuario.distritos.nombre != "MATRIZ" or usuario.tipo.supervisor and usuario.distritos.nombre == "MATRIZ" %}
+
+                {% include 'partials/dashboard/superintendencia_supervision_matriz.html' %}
+
+            {% elif usuario.tipo.supervisor and usuario.distritos.nombre != "MATRIZ" %}
+
+                {% include 'partials/dashboard/supervision_distrito.html' %}
+
+            {% else %}
+
+                {% include 'partials/dashboard/general.html' %}
+
+            {% endif %}
+
+        {% endif %}
+
+    {% endif %}
+
+
+    <!-- BOTONES ADICIONALES -->
+
+    {% if usuario.tipo.proveedor_externo == False %}
+
+        {% if usuario.tipo.subdirector %}
+
+            {% include 'partials/dashboard/subdireccion_adicionales.html' %}
+
+        {% elif usuario.tipo.oc_gerencia %}
+
+            {% include 'partials/dashboard/gerencia_adicionales.html' %}
+
+        {% elif usuario.tipo.superintendente and usuario.distritos.nombre != "MATRIZ" %}
+
+            {% include 'partials/dashboard/superintendencia_adicionales.html' %}
+
+        {% else %}
+
+            {% include 'partials/dashboard/solicitudes_personales.html' %}
+
+        {% endif %}
+
+    {% endif %}
+
+
+    <!-- PROVEEDORES EXTERNOS -->
+
+    {% if usuario.tipo.proveedor_externo %}
+
+        {% include 'partials/dashboard/proveedor_externo.html' %}
+
+    {% endif %}
+
+{% endif %}

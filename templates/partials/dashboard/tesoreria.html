@@ -1,0 +1,152 @@
+
+{% url 'compras-autorizadas' as url_pagos %}
+{% url 'boveda_xml:lista_cfdi' as url_boveda %}
+{% url 'viaticos_autorizados' as url_montos_viaticos %}
+{% url 'control-cuentas' as url_bancos %}
+{% url 'control-documentos' as url_documentos %}
+{% url 'matriz-ajustes-proveedor' as url_ajustes %}
+{% url 'matriz-gasto-rh' as url_nomina %}
+
+<div class="sv-dashboard-grid">
+
+    <!-- PAGOS PENDIENTES -->
+
+    <div class="sv-dashboard-slot">
+
+        <a class="sv-dashboard-link"
+           href="{{ url_pagos }}">
+
+            <div class="sv-dashboard-action">
+
+                <h4 class="sv-dashboard-action-title">
+                    Pagos pendientes
+                    <i class="fa-solid fa-credit-card"></i>
+                </h4>
+
+                <div class="sv-dashboard-action-status">
+
+                    <div class="d-flex justify-content-center
+                                align-items-center flex-wrap gap-3">
+
+                        <!-- COMPRAS -->
+
+                        <div class="text-center">
+
+                            <small class="d-block mb-1">
+                                Compras
+                            </small>
+
+                            {% if conteo_pagos > 0 %}
+
+                                <span class="badge bg-danger">
+                                    ({{ conteo_pagos }})
+                                </span>
+
+                            {% else %}
+
+                                <span class="badge bg-primary">
+                                    <i class="fa-solid fa-mug-hot"></i>
+                                </span>
+
+                            {% endif %}
+
+                        </div>
+
+                        <!-- GASTOS -->
+
+                        <div class="text-center">
+
+                            <small class="d-block mb-1">
+                                Gastos
+                            </small>
+
+                            {% if conteo_gastos_a_pagar > 0 %}
+
+                                <span class="badge bg-danger">
+                                    ({{ conteo_gastos_a_pagar }})
+                                </span>
+
+                            {% else %}
+
+                                <span class="badge bg-primary">
+                                    <i class="fa-solid fa-mug-hot"></i>
+                                </span>
+
+                            {% endif %}
+
+                        </div>
+
+                        <!-- VIÁTICOS -->
+
+                        <div class="text-center">
+
+                            <small class="d-block mb-1">
+                                Viáticos
+                            </small>
+
+                            {% if conteo_viaticos_pagar > 0 %}
+
+                                <span class="badge bg-danger">
+                                    ({{ conteo_viaticos_pagar }})
+                                </span>
+
+                            {% else %}
+
+                                <span class="badge bg-primary">
+                                    <i class="fa-solid fa-mug-hot"></i>
+                                </span>
+
+                            {% endif %}
+
+                        </div>
+
+                    </div>
+
+                </div>
+
+            </div>
+
+        </a>
+
+    </div>
+
+
+    <!-- ASIGNAR MONTOS VIÁTICOS -->
+
+    {% if not usuario.tipo.rh and usuario.tipo.nombre != 'CONTADOR' %}
+
+        {% include 'partials/dashboard/boton.html' with titulo="Asignar montos viáticos" icono="fa-money-bill-transfer" url=url_montos_viaticos mostrar_conteo=True conteo=conteo_asignar_montos %}
+
+    {% endif %}
+
+
+    <!-- AJUSTES DE PROVEEDORES -->
+
+    {% if url_ajustes %}
+
+        {% include 'partials/dashboard/boton.html' with titulo="Devoluciones / Notas de Crédito" icono="fa-file-invoice-dollar" url=url_ajustes mostrar_conteo=True conteo=conteo_ajustes_pendientes %}
+
+    {% endif %}
+
+
+    <!-- BÓVEDA XML -->
+
+    {% include 'partials/dashboard/boton.html' with titulo="Bóveda XML" icono="fa-folder-open" url=url_boveda mostrar_conteo=False %}
+
+
+    <!-- CONTROL DE BANCOS Y DOCUMENTOS -->
+
+    {% if not usuario.tipo.rh and usuario.tipo.nombre != 'CONTADOR' %}
+
+        {% include 'partials/dashboard/boton.html' with titulo="Control de bancos" icono="fa-building-columns" url=url_bancos mostrar_conteo=False %}
+
+        {% include 'partials/dashboard/boton.html' with titulo="Control de documentos" icono="fa-file-circle-check" url=url_documentos mostrar_conteo=False %}
+
+    {% endif %}
+
+
+   
+
+   
+
+</div>

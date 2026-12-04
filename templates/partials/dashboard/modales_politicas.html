@@ -1,0 +1,56 @@
+{% load static i18n %}
+<div class="modal fade" id="pdfModal" tabindex="-1" aria-labelledby="pdfModalLabel" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
+    <div class="modal-dialog modal-xl">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="pdfModalLabel">Política Antisoborno</h5>
+                <!--<button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>-->
+            </div>
+            <div class="modal-body p-0">
+                <iframe id="iframePolitica" class="sv-dashboard-pdf" src="" title="Documento de política"></iframe>
+            </div>
+            <div class="modal-footer">
+                <div class="form-check me-auto">
+                  <label id="labelPolitica" class="form-check-label" for="checkAceptar">
+                    Acepto haber leído y comprendido la política antisoborno.
+                  </label>
+                </div>
+                <button type="button" class="sv-btn sv-btn-secondary" id="btnCerrarModal">
+                    Cerrar
+                </button>
+
+                  <button type="button" class="sv-btn sv-btn-outline" id="btnSiguiente">
+                    Siguiente
+                </button>
+                <button type="button" class="sv-btn sv-btn-primary" id="btnAceptarPolitica">Aceptar</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% if usuario.tipo.proveedor_externo %}
+    {% if  usuario.distritos.nombre != "Yerod" %}
+<div class="modal fade" id="modalInicial" tabindex="-1" aria-labelledby="modalInicialLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+        <div class="modal-header">
+            <h5 class="modal-title" id="modalInicialLabel">Aviso de Privacidad Simplificado</h5>
+        </div>
+        <div class="modal-body">
+           GRUPO VORDCAB, S.A. DE C.V. no comercializa, ni comparte información con terceros. Toda la información plasmada y recabada en nuestro sistema SAVIA será utilizada para los trámites pertinentes de su evaluación como proveedor 
+           y resguardada por 10 años misma que será destruida al terminar dicho periodo, a menos que se solicite lo contrario de manera escrita por el presente usuario. 
+
+            Al continuar utilizando el sistema SAVIA, acepta este Aviso de privacidad en su totalidad y está de acuerdo con la recopilación, uso y resguardo de sus
+            datos personales. 
+
+            Para mayor información acerca del tratamiento y de los derechos que puede hacer valer, usted puede acceder al aviso de privacidad integral a través 
+            de la página de Internet <a href="https://www.grupovordcab.com/politicas.php" target="_blank" rel="noopener noreferrer">https://www.grupovordcab.com/politicas.php</a>
+
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="sv-btn sv-btn-primary" id="btnCerrarModalInicial">Entendido</button>
+        </div>
+        </div>
+    </div>
+</div>
+    {% endif %}
+{% endif %}

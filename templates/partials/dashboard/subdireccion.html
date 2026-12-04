@@ -1,0 +1,41 @@
+{% load static i18n %}
+<div class="sv-dashboard-grid">
+    <div class="sv-dashboard-slot">
+        <a class="sv-dashboard-link"  href="{% url 'autorizacion-oc1' %}">
+            <div class="sv-dashboard-action">
+                <h4 class="sv-dashboard-action-title">Compras por Autorizar </h4>
+                {% if conteo_oc1 == 0 %}
+                <div class="sv-dashboard-action-status"><span class="badge bg-primary"><i class="fa-solid fa-mug-hot"></i></span></div>
+                {% else %}
+                <div class="sv-dashboard-action-status"><span class="badge bg-danger">({{conteo_oc1}})</span></div>
+                {% endif %}
+            </div>
+        </a>
+    </div>
+
+    <div class="sv-dashboard-slot">
+        <a class="sv-dashboard-link" href="{% url 'gastos-pendientes-autorizar' %}">
+            <div class="sv-dashboard-action">
+                <h4 class="sv-dashboard-action-title">Gastos por Autorizar </h4>
+                {% if conteo_gastos_pendientes == 0 %}
+                <div class="sv-dashboard-action-status"><span class="badge bg-primary"><i class="fa-solid fa-mug-hot"></i></span></div>
+                {% else %}
+                <div class="sv-dashboard-action-status"><span class="badge bg-danger">({{conteo_gastos_pendientes}})</span></div>
+                {% endif %}
+            </div>
+        </a>
+    </div>
+    <div class="sv-dashboard-slot">
+        <a class="sv-dashboard-link" href="{% url 'viaticos-pendientes-autorizar' %}">
+            <div class="sv-dashboard-action">
+                <h4 class="sv-dashboard-action-title">Viáticos por Autorizar</h4>
+                {% if conteo_viaticos == 0 %}
+                <div class="sv-dashboard-action-status"><span class="badge bg-primary"><i class="fa-solid fa-mug-hot"></i></span></div>
+                {% else %}
+                <div class="sv-dashboard-action-status"><span class="badge bg-danger">({{conteo_viaticos}})</span></div>
+                {% endif %}
+            </div>
+        </a>
+    </div>
+</div>
+

@@ -1,0 +1,27 @@
+{% load static i18n %}
+<div class="sv-dashboard-hero">
+    <strong>
+        {% if usuario.distritos.nombre == "Yerod" %}
+         <img class="sv-dashboard-logo" src="{% static 'images/SAVIA_Negro_verde.jpg' %}" id="logo" alt="SAVIA">
+        <h1 id="savia-dashboard-title" class="sv-dashboard-brand sv-dashboard-brand-negro">SAVIA 2.1</h1>
+         {% else %}
+        <!--<img class="sv-dashboard-logo" src="{% static 'images/SAVIA_Logo.jpg' %}" id="logo" alt="SAVIA">-->
+        <!--<img class="sv-dashboard-logo" src="{% static 'images/Logo_SAVIA_Halloween.png' %}?v=2" id="logo" alt="SAVIA">-->
+        <img src="{% static 'images/SAVIA_navideño.jpg' %}" alt="SAVIA Vordcab" width="200" height="200" class="sv-navbar-logo rounded-circle">
+        <h1 id="savia-dashboard-title" class="sv-dashboard-brand sv-dashboard-brand-vordcab">SAVIA 2.1</h1>
+        {% endif %}
+
+        {% if usuario.tipo.proveedor_externo %}
+            {% if usuario.distritos.nombre == "Yerod" %}
+                {% if prealta %}<p class="sv-dashboard-subtitle">Portal de Proveedor Yerod <span class="sv-badge sv-badge-warning">PREALTA</span></p>{% endif %}
+            {% else %}
+                {% if prealta %}<p class="sv-dashboard-subtitle">Portal de Proveedor de Grupo Vordcab <span class="sv-badge sv-badge-warning">PREALTA</span></p>
+
+
+                {% else %}<p class="sv-dashboard-subtitle">Portal de Proveedor de Grupo Vordcab</p>
+
+                {% endif %}
+            {% endif %}
+        {% endif %}
+    </strong>
+</div>

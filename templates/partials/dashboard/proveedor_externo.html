@@ -1,0 +1,118 @@
+{% load static i18n %}
+{% if usuario.distritos.nombre == "Yerod" %}
+<p> En espera de ser autorizado por el administrador </p>
+{% else %}
+
+{% if prealta %}
+<div class="sv-dashboard-grid">
+
+    <div class="sv-dashboard-slot">
+        <a id="btnVerPolitica" href="#" role="button" class="sv-dashboard-link" title="Políticas y Códigos">
+            <div class="sv-dashboard-action">
+
+                <h4 class="sv-dashboard-action-title">Políticas y Códigos 
+                    {% if mostrar_modal %}<i class="fa-solid fa-circle-1 text-danger"></i>
+                    {% else %}<i class="fa-solid fa-circle-1 text-success"></i>
+                    {% endif %}
+                </h4>
+
+
+
+                <div class="sv-dashboard-action-status"></div>
+            </div>
+        </a>
+    </div>
+    <div class="sv-dashboard-slot">
+        <a class="sv-dashboard-link"  href="{% url 'matriz-direcciones' %}" title="Auditoría de Proveedores">
+            <div class="sv-dashboard-action">
+                <h4 class="sv-dashboard-action-title">Subir Documentos 
+                    {% if usuario.proveedor.documentos_completos %}<i class="fa-solid fa-circle-2 text-success"></i>
+                    {% else %}<i class="fa-solid fa-circle-2 text-danger"></i>
+                    {% endif %}
+                </h4>
+                <div class="sv-dashboard-action-status"></div>
+            </div>
+        </a>
+    </div>
+    <div class="sv-dashboard-slot">
+        <a class="sv-dashboard-link"  href="{% url 'cuestionario' usuario.proveedor.id %}">
+            <div class="sv-dashboard-action">
+                <h4 class="sv-dashboard-action-title">{% trans "Cuestionario DD" %} 
+                    {% if usuario.proveedor.cuestionario_dd %}<i class="fa-solid fa-circle-3 text-success"></i>
+                    {% else %}<i class="fa-solid fa-circle-3 text-danger"></i>
+                    {% endif %}
+                </h4>
+                <div class="sv-dashboard-action-status"></div>
+            </div>
+
+        </a>
+    </div>   
+
+
+</div>
+{% else %}
+<div class="sv-dashboard-grid">
+    <div class="sv-dashboard-slot">
+        <a class="sv-dashboard-link"  href="{% url 'matriz-oc-proveedores' %}" title="Ordenes de Compra">
+            <div class="sv-dashboard-action">
+                <h4 class="sv-dashboard-action-title">Ordenes de Compra <i class="fa-solid fa-user"></i></h4>
+                <div class="sv-dashboard-action-status"></div>
+            </div>
+        </a>
+    </div>
+    {% if usuario.distritos.nombre != "Yerod" %}
+    <div class="sv-dashboard-slot">
+        <a class="sv-dashboard-link"  href="{% url 'matriz-direcciones' %}" title="Auditoría de Proveedores">
+            <div class="sv-dashboard-action">
+                <h4 class="sv-dashboard-action-title">Información <i class="fa-solid fa-user"></i></h4>
+                <div class="sv-dashboard-action-status"></div>
+            </div>
+        </a>
+    </div>
+    <div class="sv-dashboard-slot">
+        <a id="btnVerPolitica" href="#" role="button" class="sv-dashboard-link" title="Políticas y Códigos">
+            <div class="sv-dashboard-action">
+                <h4 class="sv-dashboard-action-title">Políticas y Códigos <i class="fa-duotone fa-solid fa-book"></i></h4>
+                <div class="sv-dashboard-action-status"></div>
+            </div>
+        </a>
+    </div>
+    <div class="sv-dashboard-slot">
+        <a class="sv-dashboard-link"  href="{% url 'cuestionario' usuario.proveedor.id %}">
+            <div class="sv-dashboard-action">
+                <h4 class="sv-dashboard-action-title">{% trans "Cuestionario DD" %} 
+                    {% if usuario.proveedor.cuestionario_dd %}<i class="fa-solid fa-circle-3 text-success"></i>
+                    {% else %}<i class="fa-solid fa-circle-3 text-danger"></i>
+                    {% endif %}
+                </h4>
+                <div class="sv-dashboard-action-status"></div>
+            </div>
+        </a>
+    </div>
+    {% endif %}
+    {% for invitacion in invitaciones_direccion %}
+    <div class="sv-dashboard-slot">
+        <a class="sv-dashboard-link"
+        href="{% url 'registro-proveedor' invitacion.token %}">
+
+            <div class="sv-dashboard-action">
+
+                <h4 class="sv-dashboard-action-title">
+                    Agregar dirección
+                </h4>
+
+                <small class="text-muted">
+                    {{ invitacion.distrito.nombre }}
+                </small>
+
+                <div class="sv-dashboard-action-status"></div>
+
+            </div>
+        </a>
+    </div>
+{% endfor %}
+</div>
+{% endif %}
+{% endif %}
+
+
