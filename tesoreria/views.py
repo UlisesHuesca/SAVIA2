@@ -39,7 +39,7 @@ from finanzas.models import Exhibit, Linea_Exhibit
 from requisiciones.views import get_image_base64
 from .forms import (PagoForm, Facturas_Form, Facturas_Completas_Form, Saldo_Form, ComprobanteForm, CompraSaldo_Form, Cargo_Abono_Form, Cargo_Abono_Tipo_Form, 
                     Saldo_Inicial_Form, Transferencia_Form, UploadFileForm, UploadComplementoForm, Cargo_Abono_No_Documento_Form, EstadoCuentaForm, FacturaPDFForm,
-                    DevolucionProveedorForm)
+                    DevolucionProveedorForm, SaldoFavorProveedorForm)
 from .filters import PagoFilter, Matriz_Pago_Filter, Estado_Cuenta_Filter
 from viaticos.filters import Solicitud_Viatico_Filter
 from gastos.filters import Solicitud_Gasto_Filter
@@ -760,6 +760,28 @@ def compras_pagos(request, pk):
          'moneda': str(cuenta.moneda),
         } for cuenta in cuentas]
 
+    creditos = AjusteProveedor.objects.filter(
+        tipo='SALDO_FAVOR',
+        esta_aprobado=True,
+        oc__proveedor=compra.proveedor,
+        oc__moneda=compra.moneda,
+        oc__req__orden__distrito=compra.req.orden.distrito
+    ).exclude(
+        oc=compra
+    ).select_related(
+        'oc',
+        'nc'
+    ).order_by('id')
+
+    creditos_disponibles = [
+    credito for credito in creditos
+    if credito.saldo_disponible > 0
+]
+
+    total_creditos_disponibles = sum(
+        credito.saldo_disponible
+        for credito in creditos_disponibles
+    )
 
     pago, created = Pago.objects.get_or_create(tesorero = usuario, oc__req__orden__distrito = usuario.distritos, oc=compra, hecho=False)
     form = PagoForm(instance=pago)
@@ -1018,6 +1040,8 @@ def compras_pagos(request, pk):
         'pagos_alt':pagos_alt,
         'cuentas_para_select2': cuentas_para_select2,
         'remanente':remanente,
+        'creditos_disponibles': creditos_disponibles,
+        'total_creditos_disponibles': total_creditos_disponibles,
     }
 
     return render(request, 'tesoreria/compras_pagos.html',context)
@@ -7811,10 +7835,55 @@ def validar_devolucion_proveedor(request, pk):
 
 
 @perfil_seleccionado_required
+@transaction.atomic
 def validar_saldo_favor_proveedor(request, pk):
 
-    return redirect('matriz-ajustes-proveedor')
+    pk_usuario = request.session.get('selected_profile_id')
+    usuario = get_object_or_404(Profile, id=pk_usuario)
+    almacenes_distritos = set(usuario.almacen.values_list('distrito__id', flat=True))
 
+   
+    # Incorporar aquí la misma definición de almacenes_distritos
+    # utilizada en validar_devolucion_proveedor.
+
+    ajuste = get_object_or_404(AjusteProveedor.objects.select_for_update(), id=pk, tipo='SALDO_FAVOR', oc__req__orden__distrito__in=almacenes_distritos)
+
+    compra = ajuste.oc
+
+    if ajuste.esta_aprobado is not None:
+
+        messages.info(request, 'Este ajuste ya fue atendido.')
+
+        return redirect('matriz-ajustes-proveedor')
+
+    form = SaldoFavorProveedorForm(instance=ajuste)
+
+    if request.method == 'POST':
+
+        form = SaldoFavorProveedorForm(request.POST, request.FILES, instance=ajuste)
+
+        if form.is_valid():
+
+            ajuste = form.save(commit=False)
+
+            ajuste.esta_aprobado = True
+            ajuste.aprobado_por = usuario
+            ajuste.aprobado_en = timezone.now()
+
+            ajuste.save()
+
+            messages.success(request,f'Nota de crédito AJ-{ajuste.id} aprobada correctamente.')
+
+            return redirect('matriz-ajustes-proveedor')
+
+    context = {
+        'usuario': usuario,
+        'ajuste': ajuste,
+        'compra': compra,
+        'form': form,
+    }
+
+    return render(request, 'tesoreria/validar_saldo_favor_proveedor.html', context)
 
 @perfil_seleccionado_required
 def rechazar_ajuste_proveedor(request, pk):

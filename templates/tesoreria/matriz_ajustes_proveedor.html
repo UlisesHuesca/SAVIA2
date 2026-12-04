@@ -293,6 +293,9 @@
                         <th>Tipo de ajuste</th>
                         <th>Motivo</th>
                         <th class="text-end">Monto</th>
+                        <th class="text-end">Aplicado</th>
+                        <th class="text-end">Disponible</th>
+                        <th>Utilización</th>
                         <th>Registrado por</th>
                         <th>Estado</th>
                         <th>Soporte</th>
@@ -404,6 +407,71 @@
                             <span class="sv-cell-subtitle">
                                 {{ ajuste.oc.moneda.nombre }}
                             </span>
+
+                        </td>
+
+                        <!-- MONTO APLICADO -->
+                        <td class="text-end">
+
+                            {% if ajuste.tipo == 'SALDO_FAVOR' %}
+
+                                ${{ ajuste.monto_aplicado|floatformat:2|intcomma }}
+
+                            {% else %}
+                                —
+                            {% endif %}
+
+                        </td>
+
+                        <!-- SALDO DISPONIBLE -->
+                        <td class="text-end">
+
+                            {% if ajuste.tipo == 'SALDO_FAVOR' %}
+
+                                <strong class="text-success">
+                                    ${{ ajuste.saldo_disponible|floatformat:2|intcomma }}
+                                </strong>
+
+                            {% else %}
+                                —
+                            {% endif %}
+
+                        </td>
+
+                        <!-- ESTADO DE UTILIZACIÓN -->
+                        <td>
+
+                            {% with estado_credito=ajuste.estado_credito %}
+
+                                {% if estado_credito == 'DISPONIBLE' %}
+
+                                    <span class="sv-badge sv-badge-success">
+                                        Disponible
+                                    </span>
+
+                                {% elif estado_credito == 'PARCIAL' %}
+
+                                    <span class="sv-badge sv-badge-warning">
+                                        Aplicado parcialmente
+                                    </span>
+
+                                {% elif estado_credito == 'AGOTADO' %}
+
+                                    <span class="sv-badge sv-badge-neutral">
+                                        Agotado
+                                    </span>
+
+                                {% elif estado_credito == 'NO_AUTORIZADO' %}
+
+                                    <span class="sv-cell-subtitle">
+                                        No autorizado
+                                    </span>
+
+                                {% else %}
+                                    —
+                                {% endif %}
+
+                            {% endwith %}
 
                         </td>
 

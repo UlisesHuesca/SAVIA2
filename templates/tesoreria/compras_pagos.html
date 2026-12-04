@@ -36,6 +36,89 @@
         </div>
     </header>
 
+    {% if creditos_disponibles %}
+    <section class="sv-card mb-3">
+        <div class="sv-card-header">
+            <div>
+                <h2 class="sv-card-title">
+                    <i class="fa-solid fa-wallet text-success"></i>
+                    Notas de crédito disponibles
+                </h2>
+                <p class="sv-page-subtitle mb-0">
+                    Saldos a favor autorizados para este proveedor.
+                </p>
+            </div>
+            <div class="text-end">
+                <span class="sv-cell-subtitle d-block">Saldo disponible</span>
+                <strong class="text-success">
+                    $ {{ total_creditos_disponibles|floatformat:2 }} {{ compra.moneda.nombre }}
+                </strong>
+            </div>
+        </div>
+        <div class="sv-table-wrap">
+            <table class="sv-table table-sm">
+                <thead>
+                    <tr>
+                        <th>Folio</th>
+                        <th>OC origen</th>
+                        <th class="text-end">Importe original</th>
+                        <th class="text-end">Aplicado</th>
+                        <th class="text-end">Disponible</th>
+                        <th>Soporte</th>
+                        <th>Acción</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for credito in creditos_disponibles %}
+                    <tr>
+                        <td><span class="sv-folio">AJ-{{ credito.id|unlocalize }}</span></td>
+                        <td>
+                            <span class="sv-cell-title d-block">OC {{ credito.oc.folio|unlocalize }}</span>
+                            {% if credito.nc_id %}
+                            <span class="sv-cell-subtitle">NC #{{ credito.nc_id|unlocalize }}</span>
+                            {% endif %}
+                        </td>
+                        <td class="text-end">$ {{ credito.monto|floatformat:2 }}</td>
+                        <td class="text-end">$ {{ credito.monto_aplicado|floatformat:2 }}</td>
+                        <td class="text-end">
+                            <strong class="text-success">$ {{ credito.saldo_disponible|floatformat:2 }}</strong>
+                        </td>
+                        <td>
+                            {% if credito.comprobante_pdf %}
+                            <button type="button" class="sv-btn sv-btn-info sv-btn-icon"
+                                    data-bs-toggle="modal" data-bs-target="#paymentPdfModal"
+                                    data-pdf-url="{{ credito.comprobante_pdf.url }}"
+                                    title="Ver soporte del crédito" aria-label="Ver soporte del crédito">
+                                <i class="fa-solid fa-eye"></i>
+                            </button>
+                            {% else %}
+                            <span class="sv-cell-subtitle">Sin soporte</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if usuario.tipo.tesoreria %}
+                            <button type="button" class="sv-btn sv-btn-success" disabled
+                                    data-credito-id="{{ credito.id|unlocalize }}"
+                                    data-oc-id="{{ compra.id|unlocalize }}"
+                                    title="Aplicación pendiente de implementar">
+                                <i class="fa-solid fa-check"></i> Aplicar crédito
+                            </button>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="sv-card-footer">
+            <span class="sv-cell-subtitle">
+                La aplicación de créditos se habilitará en la siguiente etapa.
+                El saldo mostrado todavía no reduce el remanente de esta OC.
+            </span>
+        </div>
+    </section>
+    {% endif %}
+
     <div class="row g-3">
         <div class="col-12 col-xl-4 order-1">
             <section class="sv-card h-100">
@@ -445,7 +528,6 @@
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 
 {% if messages %}

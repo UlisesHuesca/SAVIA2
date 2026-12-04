@@ -236,3 +236,29 @@ class DevolucionProveedorForm(forms.ModelForm):
         self.fields['pagado_real'].required = True
         self.fields['comprobante_pago'].required = False
         self.fields['comentario'].required = False
+
+class SaldoFavorProveedorForm(forms.ModelForm):
+
+    class Meta:
+        model = AjusteProveedor
+
+        fields = ['comentarios', 'comprobante_pdf',]
+
+        widgets = {
+            'comentarios': forms.Textarea(attrs={
+                'class': 'form-control',
+                'rows': 3,
+                'placeholder': 'Comentarios de Tesorería',
+            }),
+
+            'comprobante_pdf': forms.ClearableFileInput(attrs={
+                'class': 'form-control',
+                'accept': '.pdf',
+            }),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        self.fields['comentarios'].required = False
+        self.fields['comprobante_pdf'].required = False

@@ -1,9 +1,12 @@
+from django.core.validators import FileExtensionValidator
 from django.db import models
+from django.db.models import Sum
+
 from dashboard.models import Inventario, ArticulosparaSurtir, Familia
 from requisiciones.models import Requis, ArticulosRequisitados
 from user.models import Distrito, Banco, Pais
 from simple_history.models import HistoricalRecords
-from django.core.validators import FileExtensionValidator
+
 from datetime import date, datetime
 from dateutil.relativedelta import relativedelta
 import decimal
@@ -473,7 +476,15 @@ class Compra(models.Model):
             'total_pagos':total_pagos,
         }
 
+    @property
+    def monto_creditos_aplicados(self):
 
+        return self.creditos_aplicados.filter(
+            cancelado=False
+        ).aggregate(
+            total=Sum('monto')
+        )['total'] or decimal.Decimal('0.00')
+    
     @property
     def get_pagos(self):
         pagos = self.pago_set.all()

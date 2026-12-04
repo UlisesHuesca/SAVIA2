@@ -1,4 +1,5 @@
 from django.db import models, transaction
+from django.db.models import Sum
 from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator, MinValueValidator
 from django import template
@@ -673,6 +674,42 @@ class AjusteProveedor(models.Model):
             return 'RECHAZADO'
         return 'PENDIENTE'
 
+    @property
+    def monto_aplicado(self):
+
+        return self.aplicaciones.filter(
+            cancelado=False
+        ).aggregate(
+            total=Sum('monto')
+        )['total'] or Decimal('0.00')
+
+
+    @property
+    def saldo_disponible(self):
+
+        if self.tipo == 'SALDO_FAVOR' and self.esta_aprobado:
+
+            return self.monto - self.monto_aplicado
+
+        return Decimal('0.00')
+
+    @property
+    def estado_credito(self):
+
+        if self.tipo != 'SALDO_FAVOR':
+            return 'NO_APLICA'
+
+        if self.esta_aprobado is not True:
+            return 'NO_AUTORIZADO'
+
+        if self.saldo_disponible <= 0:
+            return 'AGOTADO'
+
+        if self.monto_aplicado > 0:
+            return 'PARCIAL'
+
+        return 'DISPONIBLE'
+
     class Meta:
         constraints = [
             models.CheckConstraint(
@@ -697,3 +734,23 @@ class AjusteProveedor(models.Model):
 
     def __str__(self):
         return (f'Ajuste #{self.id} | OC {self.oc.folio} | {self.get_tipo_display()}')
+
+
+class AplicacionCredito(models.Model):
+
+    ajuste = models.ForeignKey(AjusteProveedor, on_delete=models.PROTECT, related_name='aplicaciones')
+    oc = models.ForeignKey('compras.Compra', on_delete=models.PROTECT, related_name='creditos_aplicados')
+    monto = models.DecimalField(max_digits=14, decimal_places=4)
+    aplicado_por = models.ForeignKey(Profile, on_delete=models.PROTECT, related_name='aplicaciones_credito')
+    aplicado_en = models.DateTimeField(auto_now_add=True)
+    comentario = models.TextField(null=True, blank=True)
+    cancelado = models.BooleanField(default=False)
+    history = HistoricalRecords()
+
+    def __str__(self):
+        return f'AJ-{self.ajuste_id} / OC{self.oc.folio}'
+
+    class Meta:
+        verbose_name = 'Aplicación de crédito'
+        verbose_name_plural = 'Aplicaciones de crédito'
+        ordering = ['-id']

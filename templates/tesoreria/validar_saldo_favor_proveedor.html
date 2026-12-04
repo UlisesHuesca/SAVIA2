@@ -1,0 +1,338 @@
+
+{% extends 'partials/base.html' %}
+{% load static %}
+{% load l10n %}
+{% load humanize %}
+
+{% block title %}Validar nota de crédito{% endblock %}
+
+{% block content %}
+
+<main class="sv-page sv-page-with-navbar">
+
+    <!-- ENCABEZADO -->
+
+    <header class="sv-page-header">
+
+        <div>
+
+            <h1 class="sv-page-title">
+
+                <span class="sv-page-title-icon">
+                    <i class="fa-solid fa-file-invoice-dollar"></i>
+                </span>
+
+                Validar nota de crédito
+
+            </h1>
+
+            <p class="sv-page-subtitle">
+                Reconocimiento de saldo a favor del proveedor.
+            </p>
+
+        </div>
+
+        <div class="sv-page-actions">
+
+            <span class="sv-badge sv-badge-warning">
+                AJ-{{ ajuste.id|unlocalize }}
+            </span>
+
+            <a href="{% url 'matriz-ajustes-proveedor' %}"
+               class="sv-btn sv-btn-outline">
+
+                <i class="fa-solid fa-arrow-left"></i>
+                Regresar
+
+            </a>
+
+        </div>
+
+    </header>
+
+
+    <div class="row g-4">
+
+        <!-- INFORMACIÓN DEL AJUSTE -->
+
+        <div class="col-12 col-xl-5">
+
+            <section class="sv-card h-100">
+
+                <div class="sv-card-header">
+
+                    <h2 class="sv-card-title">
+
+                        <i class="fa-solid fa-file-invoice"></i>
+                        Información del ajuste
+
+                    </h2>
+
+                </div>
+
+                <div class="sv-card-body">
+
+                    <div class="mb-3">
+
+                        <span class="sv-cell-subtitle d-block">
+                            Orden de compra
+                        </span>
+
+                        <span class="sv-folio">
+                            OC{{ compra.folio|unlocalize }}
+                        </span>
+
+                    </div>
+
+                    <div class="mb-3">
+
+                        <span class="sv-cell-subtitle d-block">
+                            Proveedor
+                        </span>
+
+                        <span class="sv-cell-title">
+                            {{ compra.proveedor.nombre.razon_social }}
+                        </span>
+
+                    </div>
+
+                    <div class="mb-3">
+
+                        <span class="sv-cell-subtitle d-block">
+                            Distrito
+                        </span>
+
+                        <span class="sv-cell-title">
+                            {{ compra.req.orden.distrito }}
+                        </span>
+
+                    </div>
+
+                    <div class="mb-3">
+
+                        <span class="sv-cell-subtitle d-block">
+                            Origen
+                        </span>
+
+                        <span class="sv-cell-title">
+                            {{ ajuste.get_origen_display }}
+                        </span>
+
+                        {% if ajuste.nc %}
+
+                            <span class="sv-cell-subtitle d-block">
+                                NC #{{ ajuste.nc.id|unlocalize }}
+                            </span>
+
+                        {% endif %}
+
+                    </div>
+
+                    <div class="mb-3">
+
+                        <span class="sv-cell-subtitle d-block">
+                            Tipo de recuperación
+                        </span>
+
+                        <span class="sv-badge sv-badge-success">
+
+                            <i class="fa-solid fa-wallet"></i>
+                            Saldo a favor
+
+                        </span>
+
+                    </div>
+
+                    <div class="mb-4">
+
+                        <span class="sv-cell-subtitle d-block">
+                            Motivo
+                        </span>
+
+                        {{ ajuste.motivo }}
+
+                    </div>
+
+
+                    <!-- IMPORTE DEL CRÉDITO -->
+
+                    <div class="sv-summary-card mb-4">
+
+                        <span class="sv-summary-icon text-success">
+
+                            <i class="fa-solid fa-wallet"></i>
+
+                        </span>
+
+                        <div>
+
+                            <span class="sv-summary-label">
+                                Importe de la nota de crédito
+                            </span>
+
+                            <strong class="sv-summary-value text-success">
+
+                                ${{ ajuste.monto|floatformat:2|intcomma }}
+
+                            </strong>
+
+                            <span class="sv-cell-subtitle">
+                                {{ compra.moneda.nombre }}
+                            </span>
+
+                        </div>
+
+                    </div>
+
+
+                    <!-- SOPORTE EXISTENTE -->
+
+                    {% if ajuste.comprobante_pdf %}
+
+                        <a href="{{ ajuste.comprobante_pdf.url }}"
+                           target="_blank"
+                           rel="noopener"
+                           class="sv-btn sv-btn-outline">
+
+                            <i class="fa-solid fa-file-pdf text-danger"></i>
+                            Visualizar soporte documental
+
+                        </a>
+
+                    {% endif %}
+
+                </div>
+
+            </section>
+
+        </div>
+
+
+        <!-- VALIDACIÓN DE TESORERÍA -->
+
+        <div class="col-12 col-xl-7">
+
+            <form method="POST"
+                  enctype="multipart/form-data">
+
+                {% csrf_token %}
+
+                <section class="sv-card">
+
+                    <div class="sv-card-header">
+
+                        <h2 class="sv-card-title">
+
+                            <i class="fa-solid fa-clipboard-check"></i>
+                            Validación de Tesorería
+
+                        </h2>
+
+                    </div>
+
+                    <div class="sv-card-body">
+
+                        {% if form.errors %}
+
+                            <div class="alert alert-danger">
+                                {{ form.errors }}
+                            </div>
+
+                        {% endif %}
+
+
+                        <!-- COMENTARIOS -->
+
+                        <div class="mb-3">
+
+                            <label class="form-label fw-semibold">
+                                Comentarios de Tesorería
+                            </label>
+
+                            {{ form.comentarios }}
+
+                        </div>
+
+
+                        <!-- SOPORTE -->
+
+                        <div class="mb-4">
+
+                            <label class="form-label fw-semibold">
+                                Soporte documental
+                            </label>
+
+                            {{ form.comprobante_pdf }}
+
+                            <small class="text-muted">
+
+                                Puedes conservar el soporte existente
+                                o adjuntar uno actualizado.
+
+                            </small>
+
+                        </div>
+
+
+                        <!-- AVISO -->
+
+                        <div class="alert alert-info mb-0">
+
+                            <i class="fa-solid fa-circle-info"></i>
+
+                            Al autorizar esta operación se reconocerá
+                            un saldo a favor por
+
+                            <strong>
+                                ${{ ajuste.monto|floatformat:2|intcomma }}
+                                {{ compra.moneda.nombre }}
+                            </strong>
+
+                            correspondiente al proveedor de la
+                            OC{{ compra.folio|unlocalize }}.
+
+                            <hr>
+
+                            Este movimiento no generará un abono
+                            bancario ni modificará el importe
+                            original de la orden de compra.
+
+                        </div>
+
+                    </div>
+
+
+                    <!-- BOTONES -->
+
+                    <div class="sv-card-footer d-flex
+                                justify-content-end gap-2">
+
+                        <a href="{% url 'matriz-ajustes-proveedor' %}"
+                           class="sv-btn sv-btn-outline">
+
+                            <i class="fa-solid fa-xmark"></i>
+                            Cancelar
+
+                        </a>
+
+                        <button type="submit"
+                                class="sv-btn sv-btn-success">
+
+                            <i class="fa-solid fa-check"></i>
+                            Autorizar crédito
+
+                        </button>
+
+                    </div>
+
+                </section>
+
+            </form>
+
+        </div>
+
+    </div>
+
+</main>
+
+{% endblock %}

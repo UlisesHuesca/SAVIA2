@@ -1,7 +1,8 @@
 from django.contrib import admin
-from .models import (Cuenta, Pago, Facturas, Comprobante_saldo_favor, Tipo_Pago, Saldo_Cuenta, Complemento_Pago, 
+from .models import (Cuenta, Pago, Facturas, Comprobante_saldo_favor, Tipo_Pago, Saldo_Cuenta, Complemento_Pago, AplicacionCredito,
                      EstadoCuenta, AjusteProveedor)
 from user.models import Profile
+from simple_history.admin import SimpleHistoryAdmin
 
 class CuentaAdmin(admin.ModelAdmin):
     list_display = ('cuenta','banco','distrito','encargado','status')
@@ -70,4 +71,14 @@ class AjusteProveedorAdmin(admin.ModelAdmin):
     list_filter = ('origen', 'tipo','esta_aprobado', 'creado_en',)
     search_fields = ('oc__folio','nc__id','motivo',)
     raw_id_fields = ('oc','creado_por','cfdi','pago')
+    ordering = ('-id',)
+
+@admin.register(AplicacionCredito)
+class AplicacionCreditoAdmin(SimpleHistoryAdmin):
+
+    list_display = ('id','ajuste','oc','monto', 'aplicado_por', 'aplicado_en', 'cancelado',)
+    list_filter = ('cancelado','aplicado_en',)
+    search_fields = ('ajuste__oc__folio','oc__folio','comentario',)
+    raw_id_fields = ('oc',)
+
     ordering = ('-id',)

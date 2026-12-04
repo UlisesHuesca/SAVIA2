@@ -3929,7 +3929,7 @@ def autorizar_oc1(request, pk):
 
                     html_tesoreria = render_to_string("compras/compra_corregida_tesoreria.html", contexto_tesoreria,)
 
-                    correos_tesoreria = list(Profile.objects.filter(tipo__tesoreria=True, distritos__nombre="MATRIZ",)
+                    correos_tesoreria = list(Profile.objects.filter(tipo__tesoreria=True, distritos__nombre= usuario.distritos.nombre, st_activo =True)
                         .values_list('staff__staff__email', flat=True)
                         .distinct()
                     )
@@ -4232,7 +4232,7 @@ def autorizar_oc2(request, pk):
             
                 html_tesoreria = render_to_string("compras/compra_corregida_tesoreria.html", contexto_tesoreria,)
             
-                correos_tesoreria = list(Profile.objects.filter(tipo__tesoreria=True, distritos__nombre="MATRIZ",)
+                correos_tesoreria = list(Profile.objects.filter(tipo__tesoreria=True, tipo__nombre = "TESORERIA", distritos__nombre= usuario.distritos.nombre, st_activo=True,)
                     .values_list('staff__staff__email', flat=True)
                     .distinct()
                 )
