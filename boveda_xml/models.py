@@ -1,6 +1,7 @@
 from django.core.validators import FileExtensionValidator
 import xml.etree.ElementTree as ET 
 from django.db import models
+from django.utils import timezone
 
 
 class CFDI(models.Model):
@@ -17,6 +18,15 @@ class CFDI(models.Model):
         ('PENDIENTE', 'Pendiente de vincular'),
         ('VINCULADO', 'Vinculado'),
         ('CANCELADO', 'Cancelado en SAT'),
+        ('NO_VINCULADO', 'No vinculado'),
+    ]
+
+    MOTIVO_RECHAZO_CHOICES = [
+        ('SIN_DOCTOS', 'XML sin Documentos Relacionados'),
+        ('SIN_FACTURA', 'Factura no encontrada'),
+        ('SIN_PAGO_REGISTRADO', 'No hay pago registrado para las facturas'),
+        ('FECHA_NO_COINCIDE', 'La fecha de pago no coincide'),
+        ('ERROR_XML', 'Error al procesar el XML'),
     ]
     # Vinculación con los módulos operativos
     factura_compra = models.OneToOneField('tesoreria.Facturas',  on_delete=models.SET_NULL, related_name='cfdi_boveda_compra', null=True, blank=True, verbose_name='Factura de compra vinculada',)
@@ -56,6 +66,9 @@ class CFDI(models.Model):
     fecha_validacion_sat = models.DateTimeField(null=True,blank=True,)
     subido_por = models.ForeignKey('user.Profile', on_delete=models.PROTECT,related_name='cfdi_boveda_subidos',)
     fecha_subido = models.DateTimeField(auto_now_add=True,db_index=True,)
+    motivo_rechazo = models.CharField(max_length=30, choices=MOTIVO_RECHAZO_CHOICES, null=True,blank=True,db_index=True,verbose_name='Motivo de rechazo',)
+    detalle_rechazo = models.TextField(null=True,blank=True,verbose_name='Detalle del rechazo',)
+    fecha_rechazo = models.DateTimeField(null=True,blank=True,verbose_name='Fecha de rechazo',)
 
     class Meta:
         ordering = ['-fecha_timbrado', '-fecha_subido']
@@ -124,5 +137,43 @@ class CFDI(models.Model):
                 uuids.append(uuid)
                 
         return uuids
+
+    @property
+    def fechas_pago_xml(self):
+        if not self.archivo_xml:
+            return []
+        try:
+            tree = ET.parse(self.archivo_xml.path)
+            root = tree.getroot()
+        except(ET.ParseError, FileNotFoundError, ValueError, OSError):
+            return []
+
+        tag = root.tag
+
+        if 'cfd/3' in tag:
+            ns = {
+                'cfdi': 'http://www.sat.gob.mx/cfd/3',
+                'pago': 'http://www.sat.gob.mx/Pagos',
+            }
+        elif 'cfd/4' in tag:
+            ns = {
+                'cfdi': 'http://www.sat.gob.mx/cfd/4',
+                'pago': 'http://www.sat.gob.mx/Pagos20',
+            }
+        else:
+            return []
+
+        fechas = []
+        for pago in root.findall('cfdi:Complemento/pago:Pagos/pago:Pago',ns):
+            fecha_str = pago.get('FechaPago')
+            if not fecha_str:
+                continue
+            try:
+                fecha = datetime.fromisoformat(fecha_str.replace('Z', '+00:00')).date()
+            except (ValueError, TypeError):
+                continue
+            if fecha not in fechas:
+                fechas.append(fecha)
+        return fechas
 
 # Create your models here.

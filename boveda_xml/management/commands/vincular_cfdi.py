@@ -2,9 +2,10 @@ import os
 from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.utils import timezone
 
 from boveda_xml.models import CFDI
-from tesoreria.models import Facturas, Complemento_Pago
+from tesoreria.models import Facturas, Complemento_Pago, Pago
 from gastos.models import Factura
 from viaticos.models import Viaticos_Factura
 
@@ -49,6 +50,7 @@ class Command(BaseCommand):
             "complementos_enlazados": 0,
             "complementos_enriquecidos": 0,
             "complementos_creados": 0,
+            "rechazados": 0,
             "sin_coincidencia": 0,
             "conflictos": 0,
             "omitidos": 0,
@@ -62,6 +64,7 @@ class Command(BaseCommand):
                 factura_gasto__isnull=True,
                 factura_viatico__isnull=True,
                 factura_pago__isnull=True,
+                estatus__in=['PENDIENTE', 'NO_VINCULADO'],
             )
             .exclude(uuid__isnull=True)
             .exclude(uuid="")
@@ -398,111 +401,102 @@ class Command(BaseCommand):
 
     def _procesar_complemento(self, cfdi_id, uuid, uuid_norm, complementos_por_uuid):
         try:
+            cfdi = CFDI.objects.get(pk=cfdi_id)
+
+            if cfdi.factura_pago_id is not None:
+                self.resultados["omitidos"] += 1
+                return
+
+            doctos = cfdi.doctos_relacionados
+            if not doctos:
+                self._rechazar(cfdi, 'SIN_DOCTOS', 'El XML del CFDI no contiene Documentos Relacionados')
+                return
+
+            facturas_ids = set()
+            for fid in (Facturas.objects.filter(uuid__in=doctos).values_list("pk", flat=True)):
+                facturas_ids.add(fid)
+
+            for fid in (CFDI.objects.filter(tipo_comprobante="I", uuid__in=doctos, factura_compra__isnull=False).values_list("factura_compra_id", flat=True)):
+                if fid:
+                    facturas_ids.add(fid)
+            if not facturas_ids:
+                self._rechazar(cfdi, 'SIN_FACTURA', f'No se encontró Factura para los UUID del docto: {doctos}')
+                return
+
+            facturas_qs = Facturas.objects.filter(pk__in=facturas_ids)
+
+            fechas_xml = cfdi.fechas_pago_xml
+            if not fechas_xml:
+                self._rechazar(cfdi, 'ERROR_XML', 'No se pudo extraer ninguna FechaPago del XML del complemento')
+                return
+
+            oc_ids = [f.oc_id for f in facturas_qs if f.oc_id]
+            pagos = (Pago.objects.filter(oc_id__in=oc_ids).exclude(pagado_real__isnull=True))
+
+            if not pagos.exists():
+                self._rechazar(cfdi, 'SIN_PAGO_REGISTRADO', f'No existe Pago con pago_real para las OC: {oc_ids}')
+                return
+
+            fecha_real = sorted({p.pagado_real for p in pagos})
+            if not any(f in fechas_real for f in fechas_xml):
+                self._rechazar(cfdi, 'FECHA_NO_COINCIDE', f'Fechas XML={fechas_xml}; Fechas Pago.pagado.pagado_real={fechas_real}')
+                return
+
             with transaction.atomic():
                 cfdi = CFDI.objects.select_for_update().get(pk=cfdi_id)
-
                 if cfdi.factura_pago_id is not None:
                     self.resultados["omitidos"] += 1
-                    self._log(f"UUID = {uuid}: complemento ya vinculado, omitido")
                     return
 
-                doctos = cfdi.doctos_relacionados
-                if not doctos:
-                    self.resultados["sin_coincidencia"] += 1
-                    self.stdout.write(self.style.WARNING(
-                        f"UUID={uuid}: sin Doctorelacionado en XML."
-                    ))
-                    return
-
-                facturas_ids = set()
-
-                for fid in (Facturas.objects.filter(uuid__in=doctos).values_list("pk",flat=True)):
-                    facturas_ids.add(fid)
-
-                for fid in(CFDI.objects.filter(tipo_comprobante="I",uuid__in=doctos,factura_compra_isnull= False,)):
-                    if fid:
-                        facturas_ids.add(fid)
-
-                if not facturas_ids:
-                    self.resultados["sin_coincidencia"] += 1
-                    self.stdout.write(self.style.WARNING(
-                        f"UUID={uuid}: doctos {doctos} sin factura resoluble"
-                    ))
-                    return
-            facturas_qs = Facturas.objects.filter(pk_in=facturas_ids)
-
-            existente_pk = complementos_por_uuid.get(uuid_norm)
-            if existente_pk:
-                if(
-                    CFDI.objects
-                    .filter(factura_pago_id=existente_pk)
-                    .exclude(pk=cfdi.pk)
-                    .exists()
-                ):
-                    self.resultados["conflictos"] += 1
-                    self.stdout.write(self.style.WARNING(
-                        f"Complemento ya ocupado por otro CFDI: UUID={uuid}"
-                    ))
+                existente_pk = complementos_por_uuid.get(uuid_norm)
+                if existente_pk:
+                    if(CFDI.objects.filter(factura_pago_id=existente_pk).exclude(pk=cfdi.pk).exists()):
+                        self.resultados["conflictos"] += 1
+                        return
+                    if not self.simular:
+                        cfdi.factura_pago_id = existente_pk
+                        self._marcar_vinculado(cfdi, update_extra=['factura_pago'])
+                        comp = Complemento_Pago.objects.get(pk=existente_pk)
+                        if comp.facturas.count() == 0 :
+                            comp.facturas.set(facturas_qs)
+                            self.resultados["complementos_enriquecidos"] += 1
+                        else:
+                            self.resultados["complementos_enlazados"] += 1
+                    else:
+                        self.resultados["complementos_enlazados"] += 1
                     return
 
                 if self.simular:
-                    self.resultados["complementos_enlazados"] += 1
-                    self._log(f"UUID={uuid} (simulado) → complemento #{existente_pk}")
+                    self.resultados["complementos_creados"] += 1 
                     return
 
-                cfdi.factura_pago_id = existente_pk
-                cfdi.save(update_fields=["factura_pago"])
-
-                comp = Complemento_Pago.objects.get(pk=existente_pk)
-
-                if comp.facturas.count() == 0:
-                    comp.facturas.set(facturas_qs)
-                    self.resultados["complementos_enriquecidos"] += 1
-                    self._log(f"UUID={uuid} → complemento #{existente_pk} (enriquecido)")
-                else:
-                    self.resultados["complementos_enlazados"] += 1
-                    self._log(f"UUID={uuid} → complemento #{existente_pk}")
-                return
-
-            if self.simular:
-                self.resultados["complementos_creados"] += 1
-                self._log(
-                    f"UUID={uuid} (simulado) → crear complemento"
-                    f"con facturas {sorted(facturas_ids)}"
+                comp = Complemento_Pago.objects.create(
+                    uuid=cfdi.uuid,
+                    fecha_timbrado=cfdi.fecha_timbrado,
+                    subido_por=cfdi.subido_por,
+                    fecha_subido=cfdi.fecha_subido.date() if cfdi.fecha_subido else None,
+                    hora_subido=cfdi.fecha_subido.time() if cfdi.fecha_subido else None,
                 )
-                return
+                if cfdi.archivo_xml:
+                    with cfdi.archivo_xml.open("rb") as src:
+                        nombre = os.path.basename(cfdi.archivo_xml.name)
+                        comp.complemento_xml.save(nombre, ContentFile(src.read()), save=False,)
+                    comp.save(update_fields=["complemento_xml"])
 
-            comp = Complemento_Pago.objects.create(
-                uuid=cfdi.uuid,
-                fecha_timbrado=cfdi.fecha_timbrado,
-                subido_por=cfdi.subido_por,
-                fecha_subido=cfdi.fecha_subido.date() if cfdi.fecha_subido else None,
-                hora_subido=cfdi.fecha_subido.time() if cfdi.fecha_subido else None,
-            )
+                comp.facturas.set(facturas_qs)
+                cfdi.factura_pago = comp
+                self._marcar_vinculado(cfdi, update_extra=['factura_pago'])
+                self.resultados["complementos_creados"] += 1      
 
-            if cfdi.archivo_xml:
-                with cfdi.archivo_xml.open("rb") as src:
-                    nombre = os.path.basename(cfdi.archivo_xml.name)
-                    comp.complemento_xml.save(
-                        nombre, ContentFile(src.read()), save=False,
-                    )
-                comp.save(update_fields=["complemento_xml"])
-
-            comp.facturas.set(facturas_qs)
-
-            cfdi.factura_pago = comp
-            cfdi.save(update_fields=["factura_pago"])
-
-            self.resultados["complementos_creados"] += 1
-            self._log(
-                f"UUID={uuid} → complemento #{comp.pk} creado "
-                f"con facturas {sorted(facturas_ids)}"
-            )
-
-        except Exception as error:        
+            
+        except Exception as error:
             self.resultados["errores"] += 1
             self.stderr.write(f"ERROR complemento UUID={uuid}: {error}")
-
+            try:
+                cfdi = CFDI.objects.get(pk=cfdi_id)
+                self._rechazar(cfdi, 'ERROR_XML', f'Excepcion al procesar: {error}')
+            except Exception:
+                pass
 
     def _log(self, mensaje):
         if self.verbose:
@@ -523,6 +517,7 @@ class Command(BaseCommand):
             ("Complementos enlazados", "complementos_enlazados"),
             ("Complementos enriquecidos", "complementos_enriquecidos"),
             ("Complementos creados", "complementos_creados"),
+            ("Rechazados", "rechazados"),
             ("Sin coincidencia", "sin_coincidencia"),
             ("Conflictos", "conflictos"),
             ("Omitidos durante ejecucion", "omitidos"),
@@ -530,3 +525,24 @@ class Command(BaseCommand):
         ]:
             self.stdout.write(f"{etiqueta}: {r[clave]}")
         self.stdout.write("=====================================")
+
+    def _rechazar(self, cfdi, motivo, detalle):
+        self.resultados["rechazados"] += 1
+        self._log(f"UUID={cfdi.uuid} RECHAZADO[{motivo}]: {detalle}")
+        if self.simular:
+            return
+        cfdi.estatus = 'NO_VINCULADO'
+        cfdi.motivo_rechazo = motivo
+        cfdi.detalle_rechazo = detalle
+        cfdi.fecha_rechazo = timezone.now()
+        cfdi.save(update_fields=[
+            'estatus', 'motivo_rechazo', 'detalle_rechazo', 'fecha_rechazo',
+        ])
+
+    def _marcar_vinculado(self, cfdi, update_extra=None):
+        cfdi.estatus='VINCULADO'
+        cfdi.motivo_rechazo = None
+        cfdi.detalle_rechazo = None
+        cfdi.fecha_rechazo = None
+        fields = ['estatus', 'motivo_rechazo', 'detalle_rechazo', 'fecha_rechazo'] + (update_extra or [])
+        cfdi.save(update_fields=fields)
