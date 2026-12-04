@@ -1,8 +1,7 @@
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponse, FileResponse, Http404, JsonResponse
+from django.core.exceptions import PermissionDenied
 from django.core.mail import EmailMessage, BadHeaderError
-
-
 from django.core.paginator import Paginator
 from django.core.files.base import ContentFile
 from django.db import transaction
@@ -29,7 +28,7 @@ from compras.views import dof, attach_oc_pdf, attach_antisoborno_pdf, attach_cod
 from compras.utils import obtener_correcciones_oc, CAMPOS_COMERCIALES_OC
 from dashboard.models import Subproyecto, Producto_Calidad
 from utils.email_theme import obtener_tema_correo
-from .models import Pago, Cuenta, Facturas, Comprobante_saldo_favor, Saldo_Cuenta, Tipo_Pago, Complemento_Pago, EstadoCuenta
+from .models import Pago, Cuenta, Facturas, Comprobante_saldo_favor, Saldo_Cuenta, Tipo_Pago, Complemento_Pago, EstadoCuenta, AjusteProveedor
 from gastos.models import Solicitud_Gasto, Articulo_Gasto, Factura, ValeRosa
 from gastos.views import render_pdf_gasto, crear_pdf_cfdi_gasto, generar_pdf_vale_rosa, crear_pdf_cfdi_buffer as cfdi_buffer
 from gastos.services.cfdi import extraer_datos_del_xml, eliminar_caracteres_invalidos
@@ -38,7 +37,9 @@ from viaticos.views import generar_pdf_viatico
 from viaticos.models import Solicitud_Viatico, Viaticos_Factura, Concepto_Viatico
 from finanzas.models import Exhibit, Linea_Exhibit
 from requisiciones.views import get_image_base64
-from .forms import PagoForm, Facturas_Form, Facturas_Completas_Form, Saldo_Form, ComprobanteForm, CompraSaldo_Form, Cargo_Abono_Form, Cargo_Abono_Tipo_Form, Saldo_Inicial_Form, Transferencia_Form, UploadFileForm, UploadComplementoForm, Cargo_Abono_No_Documento_Form, EstadoCuentaForm, FacturaPDFForm
+from .forms import (PagoForm, Facturas_Form, Facturas_Completas_Form, Saldo_Form, ComprobanteForm, CompraSaldo_Form, Cargo_Abono_Form, Cargo_Abono_Tipo_Form, 
+                    Saldo_Inicial_Form, Transferencia_Form, UploadFileForm, UploadComplementoForm, Cargo_Abono_No_Documento_Form, EstadoCuentaForm, FacturaPDFForm,
+                    DevolucionProveedorForm)
 from .filters import PagoFilter, Matriz_Pago_Filter, Estado_Cuenta_Filter
 from viaticos.filters import Solicitud_Viatico_Filter
 from gastos.filters import Solicitud_Gasto_Filter
@@ -712,10 +713,7 @@ def compras_pagos(request, pk):
     compra = Compra.objects.get(id=pk)
 
     if compra.pagada:
-        messages.error(
-            request,
-            "Esta orden de compra ya está pagada. No es posible registrar nuevos pagos."
-        )
+        messages.error(request, "Esta orden de compra ya está pagada. No es posible registrar nuevos pagos.")
         return redirect('compras-autorizadas')  # Ajustar al nombre real de tu URL
 
 
@@ -7620,8 +7618,191 @@ def subir_factura_pdf(request, pk):
             form.save()
             return HttpResponse(status=204)
 
-    return render(
-        request,
-        "tesoreria/subir_factura_pdf.html",
-        {"factura": factura, "form": form},
-    )
+    context = {
+        "factura": factura,
+        "form": form,
+    }
+
+    return render(request, "tesoreria/subir_factura_pdf.html", context)
+
+@perfil_seleccionado_required
+def matriz_ajustes_proveedor(request):
+
+    pk_perfil = request.session.get('selected_profile_id')
+    usuario = Profile.objects.get(id=pk_perfil)
+    almacenes_distritos = set(usuario.almacen.values_list('distrito__id', flat=True))
+
+    ajustes = AjusteProveedor.objects.filter( oc__req__orden__distrito__in=almacenes_distritos).select_related(
+        'oc',
+        'oc__proveedor',
+        'nc',
+        'creado_por',
+        'aprobado_por',
+        'pago',
+    ).order_by('-id')
+
+    # ================================================
+    # INDICADORES
+    # ================================================
+
+    pendientes = ajustes.filter(esta_aprobado__isnull=True).count()
+    aprobados = ajustes.filter(esta_aprobado=True).count()
+    rechazados = ajustes.filter(esta_aprobado=False).count()
+
+    # ================================================
+    # FILTROS
+    # ================================================
+
+    tipo = request.GET.get('tipo', '')
+    estado = request.GET.get('estado', '')
+    folio = request.GET.get('folio', '')
+
+    if tipo:
+        ajustes = ajustes.filter(tipo=tipo)
+
+    if estado == 'PENDIENTE':
+        ajustes = ajustes.filter(esta_aprobado__isnull=True)
+
+    elif estado == 'APROBADO':
+        ajustes = ajustes.filter(esta_aprobado=True)
+
+    elif estado == 'RECHAZADO':
+        ajustes = ajustes.filter(esta_aprobado=False)
+
+    if folio:
+        ajustes = ajustes.filter(oc__folio__icontains=folio)
+
+    context = {
+        'usuario': usuario,
+        'ajustes': ajustes,
+        'pendientes': pendientes,
+        'aprobados': aprobados,
+        'rechazados': rechazados,
+        'tipo': tipo,
+        'estado': estado,
+        'folio': folio,
+    }
+
+    return render(request, 'tesoreria/matriz_ajustes_proveedor.html', context)
+
+@perfil_seleccionado_required
+@transaction.atomic
+def validar_devolucion_proveedor(request, pk):
+
+    pk_usuario = request.session.get('selected_profile_id')
+    usuario = get_object_or_404(Profile, id=pk_usuario)
+
+    #if not usuario.tipo.tesoreria or usuario.tipo.proveedor_externo:
+    #    raise PermissionDenied
+
+    # Utilizar aquí la misma definición de
+    # almacenes_distritos que tenemos en la matriz.
+    almacenes_distritos = set(usuario.almacen.values_list('distrito__id', flat=True))
+    ajuste = get_object_or_404(AjusteProveedor.objects.select_for_update(), id=pk, tipo='DEVOLUCION', oc__req__orden__distrito__in=almacenes_distritos)
+
+    oc = ajuste.oc
+
+    if ajuste.esta_aprobado is not None:
+        messages.info(request, 'Este ajuste ya fue atendido.')
+        return redirect('matriz-ajustes-proveedor')
+
+    tipo = Tipo_Pago.objects.get(nombre='ABONO')
+
+    # ================================================
+    # CUENTAS BANCARIAS
+    # ================================================
+
+    cuentas = Cuenta.objects.filter(distrito__in=almacenes_distritos, status=True)
+
+    if oc.moneda.nombre == 'PESOS':
+
+        cuentas = cuentas.filter(moneda__nombre='PESOS')
+
+    elif oc.moneda.nombre == 'DOLARES':
+
+        cuentas = cuentas.all()
+
+    elif oc.moneda.nombre == 'REAIS':
+
+        cuentas = cuentas.filter(moneda__nombre='REAIS')
+
+
+    cuentas_para_select2 = [
+        {
+            'id': cuenta.id,
+            'text': str(cuenta.cuenta) + ' ' + str(cuenta.moneda),
+            'moneda': str(cuenta.moneda),
+        }
+        for cuenta in cuentas
+    ]
+
+    form = DevolucionProveedorForm(initial={'pagado_real': date.today(), 'comentario': f'Devolución AJ-{ajuste.id} OC{oc.folio}',})
+
+    form.fields['cuenta'].queryset = cuentas
+
+    if request.method == 'POST':
+
+        form = DevolucionProveedorForm(request.POST, request.FILES)
+
+        form.fields['cuenta'].queryset = cuentas
+
+        if form.is_valid():
+
+            pago = form.save(commit=False)
+
+            pago.tesorero = usuario
+            pago.oc = oc
+            pago.tipo = tipo
+            pago.monto = ajuste.monto
+            pago.distrito = oc.req.orden.distrito
+            pago.empresa_beneficiario = oc.proveedor.nombre.razon_social
+            pago.pagado_date = date.today()
+            pago.hecho = True
+            
+            # Copiar el soporte del ajuste si Tesorería
+            # no proporciona un nuevo comprobante.
+
+            if not pago.comprobante_pago and ajuste.comprobante_pdf:
+
+                with ajuste.comprobante_pdf.open('rb') as f:
+
+                    filename = os.path.basename(ajuste.comprobante_pdf.name)
+
+                    pago.comprobante_pago.save(filename, ContentFile(f.read()), save=False)
+
+            pago.save()
+
+            # Actualizar el ajuste
+
+            ajuste.pago = pago
+            ajuste.esta_aprobado = True
+            ajuste.aprobado_por = usuario
+            ajuste.aprobado_en = timezone.now()
+
+            ajuste.save(update_fields=['pago', 'esta_aprobado', 'aprobado_por', 'aprobado_en',])
+
+            messages.success(request, f'Devolución AJ-{ajuste.id} aprobada y abono registrado correctamente.')
+
+            return redirect('matriz-ajustes-proveedor')
+
+    context = {
+        'usuario': usuario,
+        'ajuste': ajuste,
+        'compra': oc,
+        'form': form,
+        'cuentas_para_select2': cuentas_para_select2,
+    }
+
+    return render(request, 'tesoreria/validar_devolucion_proveedor.html', context)
+
+
+@perfil_seleccionado_required
+def validar_saldo_favor_proveedor(request, pk):
+
+    return redirect('matriz-ajustes-proveedor')
+
+
+@perfil_seleccionado_required
+def rechazar_ajuste_proveedor(request, pk):
+
+    return redirect('matriz-ajustes-proveedor')

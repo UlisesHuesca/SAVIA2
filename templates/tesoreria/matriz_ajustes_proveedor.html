@@ -1,0 +1,601 @@
+
+{% extends 'partials/base.html' %}
+{% load static %}
+{% load l10n %}
+{% load humanize %}
+
+{% block title %}Devoluciones y Notas de Crédito{% endblock %}
+
+{% block content %}
+
+<main class="sv-page sv-page-with-navbar">
+
+    <!-- ENCABEZADO -->
+
+    <header class="sv-page-header">
+
+        <div>
+
+            <h1 class="sv-page-title">
+
+                <span class="sv-page-title-icon">
+                    <i class="fa-solid fa-wallet"></i>
+                </span>
+
+                Devoluciones y Notas de Crédito
+
+            </h1>
+
+            <p class="sv-page-subtitle">
+                Gestión, validación y seguimiento de recuperaciones
+                financieras de proveedores.
+            </p>
+
+        </div>
+
+        <div class="sv-page-actions">
+
+            <a href="{% url 'dashboard-index' %}"
+               class="sv-btn sv-btn-outline">
+
+                <i class="fa-solid fa-arrow-left"></i>
+                Regresar
+
+            </a>
+
+        </div>
+
+    </header>
+
+
+    <!-- INDICADORES -->
+
+    <div class="row g-3 mb-4">
+
+        <div class="col-12 col-md-4">
+
+            <div class="sv-summary-card">
+
+                <span class="sv-summary-icon text-warning">
+                    <i class="fa-solid fa-clock"></i>
+                </span>
+
+                <div>
+
+                    <span class="sv-summary-label">
+                        Pendientes de validar
+                    </span>
+
+                    <strong class="sv-summary-value">
+                        {{ pendientes }}
+                    </strong>
+
+                </div>
+
+            </div>
+
+        </div>
+
+        <div class="col-12 col-md-4">
+
+            <div class="sv-summary-card">
+
+                <span class="sv-summary-icon text-success">
+                    <i class="fa-solid fa-circle-check"></i>
+                </span>
+
+                <div>
+
+                    <span class="sv-summary-label">
+                        Ajustes aprobados
+                    </span>
+
+                    <strong class="sv-summary-value">
+                        {{ aprobados }}
+                    </strong>
+
+                </div>
+
+            </div>
+
+        </div>
+
+        <div class="col-12 col-md-4">
+
+            <div class="sv-summary-card">
+
+                <span class="sv-summary-icon text-danger">
+                    <i class="fa-solid fa-circle-xmark"></i>
+                </span>
+
+                <div>
+
+                    <span class="sv-summary-label">
+                        Ajustes rechazados
+                    </span>
+
+                    <strong class="sv-summary-value">
+                        {{ rechazados }}
+                    </strong>
+
+                </div>
+
+            </div>
+
+        </div>
+
+    </div>
+
+
+    <!-- FILTROS -->
+
+    <section class="sv-card mb-4">
+
+        <div class="sv-card-header">
+
+            <h2 class="sv-card-title">
+
+                <i class="fa-solid fa-filter"></i>
+                Filtros de consulta
+
+            </h2>
+
+        </div>
+
+        <div class="sv-card-body">
+
+            <form method="GET">
+
+                <div class="row g-3 align-items-end">
+
+                    <div class="col-12 col-md-3">
+
+                        <label class="form-label">
+                            Folio OC
+                        </label>
+
+                        <input type="text"
+                               name="folio"
+                               value="{{ folio }}"
+                               class="form-control"
+                               placeholder="Folio de compra">
+
+                    </div>
+
+                    <div class="col-12 col-md-3">
+
+                        <label class="form-label">
+                            Tipo de ajuste
+                        </label>
+
+                        <select name="tipo" class="form-select">
+
+                            <option value="">
+                                Todos
+                            </option>
+
+                            <option value="DEVOLUCION"
+                                {% if tipo == 'DEVOLUCION' %}selected{% endif %}>
+                                Devolución monetaria
+                            </option>
+
+                            <option value="SALDO_FAVOR"
+                                {% if tipo == 'SALDO_FAVOR' %}selected{% endif %}>
+                                Saldo a favor
+                            </option>
+
+                        </select>
+
+                    </div>
+
+                    <div class="col-12 col-md-3">
+
+                        <label class="form-label">
+                            Estado
+                        </label>
+
+                        <select name="estado" class="form-select">
+
+                            <option value="">
+                                Todos
+                            </option>
+
+                            <option value="PENDIENTE"
+                                {% if estado == 'PENDIENTE' %}selected{% endif %}>
+                                Pendiente
+                            </option>
+
+                            <option value="APROBADO"
+                                {% if estado == 'APROBADO' %}selected{% endif %}>
+                                Aprobado
+                            </option>
+
+                            <option value="RECHAZADO"
+                                {% if estado == 'RECHAZADO' %}selected{% endif %}>
+                                Rechazado
+                            </option>
+
+                        </select>
+
+                    </div>
+
+                    <div class="col-12 col-md-3">
+
+                        <div class="sv-actions">
+
+                            <button type="submit"
+                                    class="sv-btn sv-btn-primary">
+
+                                <i class="fa-solid fa-magnifying-glass"></i>
+                                Buscar
+
+                            </button>
+
+                            <a href="{% url 'matriz-ajustes-proveedor' %}"
+                               class="sv-btn sv-btn-outline">
+
+                                <i class="fa-solid fa-eraser"></i>
+                                Limpiar
+
+                            </a>
+
+                        </div>
+
+                    </div>
+
+                </div>
+
+            </form>
+
+        </div>
+
+    </section>
+
+
+    <!-- MATRIZ DE AJUSTES -->
+
+    <section class="sv-card">
+
+        <div class="sv-card-header">
+
+            <div>
+
+                <h2 class="sv-card-title">
+
+                    <i class="fa-solid fa-list"></i>
+                    Ajustes registrados
+
+                </h2>
+
+                <p class="sv-page-subtitle mb-0">
+                    Seguimiento de recuperaciones financieras de proveedores.
+                </p>
+
+            </div>
+
+            <span class="sv-badge sv-badge-neutral">
+                {{ ajustes|length }} registros
+            </span>
+
+        </div>
+
+        <div class="sv-table-wrap">
+
+            <table class="sv-table sv-table-xwide">
+
+                <thead>
+
+                    <tr>
+                        <th>Folio</th>
+                        <th>OC / NC</th>
+                        <th>Proveedor</th>
+                        <th>Origen</th>
+                        <th>Tipo de ajuste</th>
+                        <th>Motivo</th>
+                        <th class="text-end">Monto</th>
+                        <th>Registrado por</th>
+                        <th>Estado</th>
+                        <th>Soporte</th>
+                        <th>Acciones</th>
+                    </tr>
+
+                </thead>
+
+                <tbody>
+
+                    {% for ajuste in ajustes %}
+
+                    <tr>
+
+                        <!-- FOLIO -->
+
+                        <td>
+
+                            <span class="sv-folio">
+                                AJ-{{ ajuste.id|unlocalize }}
+                            </span>
+
+                        </td>
+
+
+                        <!-- ORDEN DE COMPRA -->
+
+                        <td>
+
+                            <span class="sv-cell-title d-block">
+                                OC{{ ajuste.oc.folio|unlocalize }}
+                            </span>
+
+                            {% if ajuste.nc %}
+
+                                <span class="sv-cell-subtitle">
+                                    NC #{{ ajuste.nc.id|unlocalize }}
+                                </span>
+
+                            {% endif %}
+
+                        </td>
+
+
+                        <!-- PROVEEDOR -->
+
+                        <td>
+
+                            <span class="sv-cell-title d-block">
+                                {{ ajuste.oc.proveedor.nombre.razon_social }}
+                            </span>
+
+                            <span class="sv-cell-subtitle">
+                                {{ ajuste.oc.req.orden.distrito }}
+                            </span>
+
+                        </td>
+
+
+                        <!-- ORIGEN -->
+
+                        <td>
+                            {{ ajuste.get_origen_display }}
+                        </td>
+
+
+                        <!-- TIPO -->
+
+                        <td>
+
+                            {% if ajuste.tipo == 'DEVOLUCION' %}
+
+                                <span class="sv-badge sv-badge-primary">
+
+                                    <i class="fa-solid fa-building-columns"></i>
+                                    Devolución monetaria
+
+                                </span>
+
+                            {% elif ajuste.tipo == 'SALDO_FAVOR' %}
+
+                                <span class="sv-badge sv-badge-success">
+
+                                    <i class="fa-solid fa-wallet"></i>
+                                    Saldo a favor
+
+                                </span>
+
+                            {% endif %}
+
+                        </td>
+
+
+                        <!-- MOTIVO -->
+
+                        <td>
+                            {{ ajuste.motivo }}
+                        </td>
+
+
+                        <!-- MONTO -->
+
+                        <td class="text-end">
+
+                            <span class="sv-cell-title d-block">
+                                ${{ ajuste.monto|floatformat:2|intcomma }}
+                            </span>
+
+                            <span class="sv-cell-subtitle">
+                                {{ ajuste.oc.moneda.nombre }}
+                            </span>
+
+                        </td>
+
+
+                        <!-- REGISTRO -->
+
+                        <td>
+
+                            <span class="sv-cell-title d-block">
+                                {{ ajuste.creado_por.staff.staff.first_name }} {{ ajuste.creado_por.staff.staff.last_name }}
+                            </span>
+
+                            <span class="sv-cell-subtitle">
+                                {{ ajuste.creado_en|date:"d/m/Y H:i" }}
+                            </span>
+
+                        </td>
+
+
+                        <!-- ESTADO -->
+
+                        <td>
+
+                            {% if ajuste.esta_aprobado == True %}
+
+                                <span class="sv-badge sv-badge-success">
+
+                                    <i class="fa-solid fa-circle-check"></i>
+                                    Aprobado
+
+                                </span>
+
+                                <span class="sv-cell-subtitle d-block">
+                                    {{ ajuste.aprobado_por }}
+                                </span>
+
+                            {% elif ajuste.esta_aprobado == False %}
+
+                                <span class="sv-badge sv-badge-danger">
+
+                                    <i class="fa-solid fa-circle-xmark"></i>
+                                    Rechazado
+
+                                </span>
+
+                            {% else %}
+
+                                <span class="sv-badge sv-badge-warning">
+
+                                    <i class="fa-solid fa-clock"></i>
+                                    Pendiente
+
+                                </span>
+
+                            {% endif %}
+
+                        </td>
+
+
+                        <!-- SOPORTE -->
+
+                        <td>
+
+                            {% if ajuste.comprobante_pdf %}
+
+                                <a href="{{ ajuste.comprobante_pdf.url }}"
+                                   target="_blank"
+                                   rel="noopener"
+                                   class="sv-btn sv-btn-danger sv-btn-icon"
+                                   title="Visualizar soporte">
+
+                                    <i class="fa-solid fa-file-pdf"></i>
+
+                                </a>
+
+                            {% else %}
+
+                                <span class="sv-cell-subtitle">
+                                    Sin soporte
+                                </span>
+
+                            {% endif %}
+
+                        </td>
+
+
+                        <!-- ACCIONES -->
+
+                                               
+                        <td>
+
+                            {% if ajuste.esta_aprobado == None %}
+
+                                {% if usuario.tipo.tesoreria %}
+
+                                    <div class="sv-actions">
+
+                                        {% if ajuste.tipo == 'DEVOLUCION' %}
+
+                                            <a href="{% url 'validar-devolucion-proveedor' ajuste.id %}"
+                                            class="sv-btn sv-btn-success sv-btn-icon"
+                                            title="Validar devolución monetaria">
+
+                                                <i class="fa-solid fa-check"></i>
+
+                                            </a>
+
+                                        {% elif ajuste.tipo == 'SALDO_FAVOR' %}
+
+                                            <a href="{% url 'validar-saldo-favor-proveedor' ajuste.id %}"
+                                            class="sv-btn sv-btn-success sv-btn-icon"
+                                            title="Validar saldo a favor">
+
+                                                <i class="fa-solid fa-check"></i>
+
+                                            </a>
+
+                                        {% endif %}
+
+                                        <a href="{% url 'rechazar-ajuste-proveedor' ajuste.id %}"
+                                        class="sv-btn sv-btn-danger sv-btn-icon"
+                                        title="Rechazar ajuste">
+
+                                            <i class="fa-solid fa-xmark"></i>
+
+                                        </a>
+
+                                    </div>
+
+                                {% endif %}
+
+                            {% elif ajuste.esta_aprobado == True %}
+
+                                {% if ajuste.pago %}
+
+                                    <span class="sv-badge sv-badge-success">
+                                        Abono #{{ ajuste.pago.id|unlocalize }}
+                                    </span>
+
+                                {% else %}
+
+                                    <span class="sv-badge sv-badge-success">
+                                        Validado
+                                    </span>
+
+                                {% endif %}
+
+                            {% else %}
+
+                                <span class="sv-badge sv-badge-danger">
+                                    Rechazado
+                                </span>
+
+                            {% endif %}
+
+                        </td>
+
+                    </tr>
+
+                    {% empty %}
+
+                    <tr>
+
+                        <td colspan="11" class="sv-empty">
+
+                            <span class="sv-empty-icon">
+                                <i class="fa-solid fa-wallet"></i>
+                            </span>
+
+                            <span class="sv-empty-title">
+                                No se encontraron ajustes
+                            </span>
+
+                            <span class="sv-empty-text">
+                                No existen registros con los criterios seleccionados.
+                            </span>
+
+                        </td>
+
+                    </tr>
+
+                    {% endfor %}
+
+                </tbody>
+
+            </table>
+
+        </div>
+
+    </section>
+
+</main>
+
+{% endblock %}
+

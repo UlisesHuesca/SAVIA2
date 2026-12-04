@@ -1,0 +1,339 @@
+
+{% extends 'partials/base.html' %}
+{% load static %}
+{% load l10n %}
+{% load humanize %}
+
+{% block title %}Validar devolución monetaria{% endblock %}
+
+{% block content %}
+
+<main class="sv-page sv-page-with-navbar">
+
+    <header class="sv-page-header">
+
+        <div>
+            <h1 class="sv-page-title">
+
+                <span class="sv-page-title-icon">
+                    <i class="fa-solid fa-building-columns"></i>
+                </span>
+
+                Validar devolución monetaria
+
+            </h1>
+
+            <p class="sv-page-subtitle">
+                Registro de recuperación financiera del proveedor.
+            </p>
+        </div>
+
+        <div class="sv-page-actions">
+
+            <span class="sv-badge sv-badge-warning">
+                AJ-{{ ajuste.id|unlocalize }}
+            </span>
+
+            <a href="{% url 'matriz-ajustes-proveedor' %}"
+               class="sv-btn sv-btn-outline">
+
+                <i class="fa-solid fa-arrow-left"></i>
+                Regresar
+
+            </a>
+
+        </div>
+
+    </header>
+
+    <div class="row g-4">
+
+        <!-- INFORMACIÓN DEL AJUSTE -->
+
+        <div class="col-12 col-xl-5">
+
+            <section class="sv-card h-100">
+
+                <div class="sv-card-header">
+
+                    <h2 class="sv-card-title">
+
+                        <i class="fa-solid fa-file-invoice"></i>
+                        Información del ajuste
+
+                    </h2>
+
+                </div>
+
+                <div class="sv-card-body">
+
+                    <div class="mb-3">
+
+                        <span class="sv-cell-subtitle d-block">
+                            Orden de compra
+                        </span>
+
+                        <span class="sv-folio">
+                            OC{{ compra.folio|unlocalize }}
+                        </span>
+
+                    </div>
+
+                    <div class="mb-3">
+
+                        <span class="sv-cell-subtitle d-block">
+                            Proveedor
+                        </span>
+
+                        <span class="sv-cell-title">
+                            {{ compra.proveedor.nombre.razon_social }}
+                        </span>
+
+                    </div>
+
+                    <div class="mb-3">
+
+                        <span class="sv-cell-subtitle d-block">
+                            Distrito
+                        </span>
+
+                        <span class="sv-cell-title">
+                            {{ compra.req.orden.distrito }}
+                        </span>
+
+                    </div>
+
+                    <div class="mb-3">
+
+                        <span class="sv-cell-subtitle d-block">
+                            Origen
+                        </span>
+
+                        <span class="sv-cell-title">
+                            {{ ajuste.get_origen_display }}
+                        </span>
+
+                        {% if ajuste.nc %}
+
+                            <span class="sv-cell-subtitle d-block">
+                                NC #{{ ajuste.nc.id|unlocalize }}
+                            </span>
+
+                        {% endif %}
+
+                    </div>
+
+                    <div class="mb-4">
+
+                        <span class="sv-cell-subtitle d-block">
+                            Motivo
+                        </span>
+
+                        {{ ajuste.motivo }}
+
+                    </div>
+
+                    <div class="sv-summary-card mb-4">
+
+                        <span class="sv-summary-icon">
+                            <i class="fa-solid fa-dollar-sign"></i>
+                        </span>
+
+                        <div>
+
+                            <span class="sv-summary-label">
+                                Importe por recuperar
+                            </span>
+
+                            <strong class="sv-summary-value">
+                                ${{ ajuste.monto|floatformat:2|intcomma }}
+                            </strong>
+
+                            <span class="sv-cell-subtitle">
+                                {{ compra.moneda.nombre }}
+                            </span>
+
+                        </div>
+
+                    </div>
+
+                    {% if ajuste.comprobante_pdf %}
+
+                        <a href="{{ ajuste.comprobante_pdf.url }}"
+                           target="_blank"
+                           rel="noopener"
+                           class="sv-btn sv-btn-outline">
+
+                            <i class="fa-solid fa-file-pdf text-danger"></i>
+                            Visualizar soporte de la devolución
+
+                        </a>
+
+                    {% endif %}
+
+                </div>
+
+            </section>
+
+        </div>
+
+
+        <!-- FORMULARIO DE TESORERÍA -->
+
+        <div class="col-12 col-xl-7">
+
+            <form method="POST"
+                  enctype="multipart/form-data">
+
+                {% csrf_token %}
+
+                <section class="sv-card">
+
+                    <div class="sv-card-header">
+
+                        <h2 class="sv-card-title">
+
+                            <i class="fa-solid fa-clipboard-check"></i>
+                            Validación de Tesorería
+
+                        </h2>
+
+                    </div>
+
+                    <div class="sv-card-body">
+
+                        {% if form.errors %}
+
+                            <div class="alert alert-danger">
+                                {{ form.errors }}
+                            </div>
+
+                        {% endif %}
+
+                        <div class="mb-3">
+
+                            <label class="form-label fw-semibold">
+                                Cuenta bancaria receptora
+                            </label>
+
+                            {{ form.cuenta }}
+
+                        </div>
+
+                        <div class="mb-3">
+
+                            <label class="form-label fw-semibold">
+                                Fecha real de recepción
+                            </label>
+
+                            {{ form.pagado_real }}
+
+                        </div>
+
+                        <div class="mb-3">
+
+                            <label class="form-label fw-semibold">
+                                Comentario
+                            </label>
+
+                            {{ form.comentario }}
+
+                        </div>
+
+                        <div class="mb-3">
+
+                            <label class="form-label fw-semibold">
+                                Comprobante bancario
+                            </label>
+
+                            {{ form.comprobante_pago }}
+
+                            <small class="text-muted">
+
+                                Si no se adjunta un nuevo comprobante,
+                                se utilizará el soporte del ajuste,
+                                cuando esté disponible.
+
+                            </small>
+
+                        </div>
+
+                        <div class="alert alert-info mb-0">
+
+                            <i class="fa-solid fa-circle-info"></i>
+
+                            Al confirmar, se generará un abono bancario
+                            por
+                            <strong>
+                                ${{ ajuste.monto|floatformat:2|intcomma }}
+                            </strong>
+                            asociado a la OC{{ compra.folio|unlocalize }}.
+
+                        </div>
+
+                    </div>
+
+                    <div class="sv-card-footer d-flex justify-content-end gap-2">
+
+                        <a href="{% url 'matriz-ajustes-proveedor' %}"
+                           class="sv-btn sv-btn-outline">
+
+                            <i class="fa-solid fa-xmark"></i>
+                            Cancelar
+
+                        </a>
+
+                        <button type="submit"
+                                class="sv-btn sv-btn-success">
+
+                            <i class="fa-solid fa-check"></i>
+                            Validar devolución
+
+                        </button>
+
+                    </div>
+
+                </section>
+
+            </form>
+
+        </div>
+
+    </div>
+
+</main>
+<script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
+<script>
+const datosCuenta = {{ cuentas_para_select2|safe }};
+
+$(document).ready(function () {
+    $("#id_cuenta").select2({
+        allowClear: true,
+        width: "100%",
+        placeholder: "Selecciona una cuenta",
+        data: datosCuenta,
+        templateResult: formatRepo,
+        templateSelection: formatRepoSelection
+    });
+});
+
+function formatRepo(repo) {
+    if (repo.loading) {
+        return repo.text;
+    }
+
+    const container = $(
+        "<div class='select2-result-repository clearfix'>" +
+        "<div class='form-control form-control-lg select2-result-repository__title'></div>" +
+        "</div>"
+    );
+
+    container.find(".select2-result-repository__title").text(repo.text);
+    return container;
+}
+
+function formatRepoSelection(repo) {
+    return repo.text || repo.id;
+}
+</script>
+{% endblock %}

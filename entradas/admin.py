@@ -46,3 +46,5 @@ admin.site.register(NC_Articulo,NC_ArticuloAdmin)
 admin.site.register(Tipo_Nc, Tipo_NcAdmin)
 
 admin.site.register(Cierre_Nc)
+
+

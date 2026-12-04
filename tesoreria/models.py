@@ -1,13 +1,18 @@
 from django.db import models, transaction
+from django.core.exceptions import ValidationError
+from django.core.validators import FileExtensionValidator, MinValueValidator
+from django import template
+
 from compras.models import Compra, Moneda, Banco
 from user.models import Profile, Distrito, Banco, Empresa
 from gastos.models import Solicitud_Gasto
 from viaticos.models import Solicitud_Viatico
-from django import template
+
+
 
 #from djmoney.models.fields import MoneyField
 from simple_history.models import HistoricalRecords
-from django.core.validators import FileExtensionValidator
+
 import xml.etree.ElementTree as ET
 from .utils import encontrar_variables, extraer_texto_pdf_prop, extraer_texto_de_pdf
 import os
@@ -614,3 +619,81 @@ class EstadoCuenta(models.Model):
 
             super().save(*args, **kwargs)
 
+
+class AjusteProveedor(models.Model):
+
+    ORIGEN_CHOICES = [
+        ('NO_CONFORMIDAD', 'No Conformidad'),
+        ('REMANENTE_ANTICIPO', 'Remanente de anticipo'),
+        ('PAGO_EXCESO', 'Pago en exceso'),
+        ('PAGO_DUPLICADO', 'Pago duplicado'),
+        ('DESCUENTO', 'Descuento posterior'),
+        ('OTRO', 'Otro motivo'),
+    ]
+
+    TIPO_CHOICES = [
+        ('DEVOLUCION', 'Devolución monetaria'),
+        ('SALDO_FAVOR', 'Saldo a favor'),
+    ]
+
+    oc = models.ForeignKey('compras.Compra',on_delete=models.PROTECT, related_name='ajustes_proveedor')
+    nc = models.ForeignKey('entradas.No_Conformidad', on_delete=models.PROTECT, null=True, blank=True, related_name='ajustes_proveedor')
+    origen = models.CharField(max_length=25, choices=ORIGEN_CHOICES)
+    tipo = models.CharField(max_length=20, choices=TIPO_CHOICES)
+    motivo = models.TextField()
+    monto = models.DecimalField(max_digits=14, decimal_places=4, validators=[MinValueValidator(Decimal('0.0001'))])
+    creado_por = models.ForeignKey(Profile, on_delete=models.PROTECT, related_name='ajustes_proveedor_creados')
+    creado_en = models.DateTimeField( auto_now_add=True)
+    aprobado_por = models.ForeignKey(Profile, on_delete=models.PROTECT, null=True, blank=True, related_name='ajustes_proveedor_aprobados')
+    aprobado_en = models.DateTimeField(null=True, blank=True)
+    esta_aprobado = models.BooleanField(null=True, default=None)
+    comentarios = models.TextField(null=True, blank=True)
+    comprobante_pdf = models.FileField(upload_to='ajustes_proveedores/', null=True, blank=True, validators=[FileExtensionValidator(['pdf'])])
+    pago = models.OneToOneField('tesoreria.Pago', on_delete=models.PROTECT, null=True, blank=True, related_name='ajuste_proveedor')
+    cfdi = models.OneToOneField('boveda_xml.CFDI', on_delete=models.PROTECT, null=True, blank=True, related_name='ajuste_proveedor')
+    history = HistoricalRecords(history_change_reason_field=models.TextField(null=True))
+
+    @property
+    def proveedor(self):
+        return self.oc.proveedor
+
+    @property
+    def moneda(self):
+        return self.oc.moneda
+
+    @property
+    def distrito(self):
+        return self.oc.req.orden.distrito
+
+    @property
+    def estado_autorizacion(self):
+        if self.esta_aprobado is True:
+            return 'APROBADO'
+        elif self.esta_aprobado is False:
+            return 'RECHAZADO'
+        return 'PENDIENTE'
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                check=models.Q(monto__gt=0),
+                name='ajuste_proveedor_monto_positivo'
+            ),
+            models.CheckConstraint(
+                check=(
+                    ~models.Q(origen='NO_CONFORMIDAD') |
+                    models.Q(nc__isnull=False)
+                ),
+                name='ajuste_proveedor_nc_requerida'
+            ),
+            models.CheckConstraint(
+                check=(
+                    models.Q(pago__isnull=True) |
+                    models.Q(tipo='DEVOLUCION')
+                ),
+                name='ajuste_proveedor_pago_devolucion'
+            ),
+        ]
+
+    def __str__(self):
+        return (f'Ajuste #{self.id} | OC {self.oc.folio} | {self.get_tipo_display()}')

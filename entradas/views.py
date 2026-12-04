@@ -25,7 +25,7 @@ from requisiciones.views import get_image_base64
 from .models import Entrada, EntradaArticulo, Reporte_Calidad, No_Conformidad, NC_Articulo, Tipo_Nc
 from .forms import EntradaArticuloForm, Reporte_CalidadForm, NoConformidadForm, NC_ArticuloForm, Cierre_NCForm
 from proveedores_externos.forms import UploadFileForm
-from tesoreria.models import Pago
+from tesoreria.models import Pago, AjusteProveedor
 from user.models import Profile
 
 import json
@@ -1307,41 +1307,145 @@ def productos_nc(request, pk):
     return render(request, 'entradas/productos_nc.html', context)
 
 @perfil_seleccionado_required
+@transaction.atomic
 def cierre_nc(request, pk):
+
     pk_perfil = request.session.get('selected_profile_id')
-    perfil = Profile.objects.get(id = pk_perfil)
-    nc = No_Conformidad.objects.get(id = pk)
-    articulos_nc = NC_Articulo.objects.filter(nc = pk).first()
-    form = Cierre_NCForm(instance = nc)
+    perfil = Profile.objects.get(id=pk_perfil)
+
+    nc = get_object_or_404(No_Conformidad, id=pk)
+    oc = nc.oc
+
+    articulos_nc = NC_Articulo.objects.filter(nc=nc).select_related('articulo_comprado')
+
+    form = Cierre_NCForm(instance=nc)
 
     if request.method == "POST":
-        #and 'BtnCrear' in request.POST:
-        form = Cierre_NCForm(request.POST, request.FILES, instance = nc)
 
-        if form.is_valid():
-            nc = form.save(commit=False)
-            nc.fecha_cierre = date.today()
-            nc.save()
-            oc = Compra.objects.get(id = nc.oc.id)
-            producto = ArticuloComprado.objects.get(id = articulos_nc.articulo_comprado.id)
-            if nc.cierre.id == 3:
-                #Se debería de reactivar la OC, en la variable entrada_completa = False
-                oc.entrada_completa = False
-                producto.entrada_completa = False
-                producto.cantidad_pendiente = producto.cantidad_pendiente - articulos_nc.cantidad
-                oc.save()
-                producto.save()
-            else:
-                oc.entrada_completa = False
-                oc.pagada = False #Estaba comentada la variable, pareciera que no funcionó en su momento
-                oc.save()
-                producto.entrada_completa = False
-                producto.cantidad_pendiente = producto.cantidad_pendiente - articulos_nc.cantidad
-                producto.save()
+        # Bloquear la NC y la OC durante el cierre
+        nc = No_Conformidad.objects.select_for_update().get(id=pk)
+        oc = Compra.objects.select_for_update().get(id=nc.oc_id)
 
+        # Evitar duplicidad de cierres
+        if nc.fecha_cierre:
+            messages.error(request, 'Esta NC ya fue cerrada.')
             return redirect('matriz-nc')
 
+        form = Cierre_NCForm(request.POST, request.FILES, instance=nc)
+
+        if form.is_valid():
+
+            nc = form.save(commit=False)
+
+            nombre_cierre = str(nc.cierre).strip().lower()
+
+            # Identificar si existen pagos efectivos
+            tiene_pagos = Pago.objects.filter(oc=oc, hecho=True, eliminado=False, spei_devuelto=False, monto__gt=0).exclude(tipo__nombre='ABONO').exists()
+
+            # ============================================
+            # 1. REACTIVAR ENTRADA
+            # ============================================
+
+            if nc.cierre.id == 3:
+
+                oc.entrada_completa = False
+
+                for articulo_nc in articulos_nc:
+
+                    producto = articulo_nc.articulo_comprado
+
+                    producto.entrada_completa = False
+
+                    producto.cantidad_pendiente = ((producto.cantidad_pendiente or 0) - articulo_nc.cantidad)
+
+                    if producto.cantidad_pendiente < 0:
+                        messages.error(request,'La cantidad pendiente no puede ser negativa.')
+                        transaction.set_rollback(True)
+                        return redirect('cierre-nc', pk=pk)
+
+                    producto.save(update_fields=['entrada_completa', 'cantidad_pendiente'])
+
+                oc.save(update_fields=['entrada_completa'])
+
+            # ============================================
+            # 2. REGRESAR MONTO O SALDO A FAVOR
+            # ============================================
+
+            elif nombre_cierre in ['regresar monto', 'saldo a favor']:
+
+                if not oc.pagada:
+                    messages.error(request,'La OC debe estar totalmente pagada.')
+                    return redirect('cierre-nc', pk=pk)
+
+                if AjusteProveedor.objects.filter(nc=nc).exists():
+                    messages.error(request, 'Esta NC ya tiene un ajuste financiero.')
+                    return redirect('matriz-nc')
+
+                tipo_ajuste = (
+                    'DEVOLUCION'
+                    if nombre_cierre == 'regresar monto'
+                    else 'SALDO_FAVOR'
+                )
+
+                ajuste = AjusteProveedor(
+                    oc=oc,
+                    nc=nc,
+                    origen='NO_CONFORMIDAD',
+                    tipo=tipo_ajuste,
+                    monto=form.cleaned_data['monto_ajuste'],
+                    motivo=form.cleaned_data['motivo_ajuste'],
+                    comprobante_pdf=form.cleaned_data.get('comprobante_ajuste'),
+                    creado_por=perfil,
+                    esta_aprobado=None
+                )
+
+                ajuste.save()
+
+            # 3. MATERIAL NO ENTREGADO
+
+            elif nombre_cierre == 'material no entregado':
+
+                if oc.pagada:
+                    messages.error(request, 'Debes seleccionar una resolución financiera.')
+                    return redirect('cierre-nc', pk=pk)
+
+                if tiene_pagos:
+                    messages.error(request, 'El tratamiento de OC parcialmente pagadas aún no está habilitado.')
+                    return redirect('cierre-nc', pk=pk)
+
+                oc.entrada_completa = False
+
+                for articulo_nc in articulos_nc:
+
+                    producto = articulo_nc.articulo_comprado
+
+                    producto.entrada_completa = False
+
+                    producto.cantidad_pendiente = ((producto.cantidad_pendiente or 0) - articulo_nc.cantidad)
+
+                    if producto.cantidad_pendiente < 0:
+                        messages.error(request, 'La cantidad pendiente no puede ser negativa.')
+                        transaction.set_rollback(True)
+                        return redirect('cierre-nc', pk=pk)
+
+                    producto.save(update_fields=['entrada_completa', 'cantidad_pendiente'])
+
+                oc.save(update_fields=['entrada_completa'])
+
+            else:
+                messages.error(request,'La resolución seleccionada no es válida.')
+                return redirect('cierre-nc', pk=pk)
+
            
+            # CIERRE DEFINITIVO DE LA NC
+            
+
+            nc.fecha_cierre = date.today()
+
+            nc.save(update_fields=['cierre', 'fecha_cierre'])
+            messages.success(request,'Has cerrado la No Conformidad correctamente.')
+
+            return redirect('matriz-nc')
 
     context = {
         'form': form,

@@ -46,4 +46,9 @@ urlpatterns = [
     path('pago/eliminar/<int:pago_id>/', views.eliminar_pago, name='eliminar_pago'),
     path('pago/<int:pk>/marcar-spei-devuelto/',views.marcar_spei_devuelto,name='marcar-spei-devuelto'),
     path("factura/<int:pk>/subir-factura-pdf/",views.subir_factura_pdf,name="subir-factura-pdf",),
+    path('matriz_ajustes_proveedor/', views.matriz_ajustes_proveedor, name='matriz-ajustes-proveedor'),
+    # DEVOLUCIONES Y NOTAS DE CRÉDITO
+    path('validar_devolucion_proveedor/<int:pk>/', views.validar_devolucion_proveedor, name='validar-devolucion-proveedor'),
+    path('validar_saldo_favor_proveedor/<int:pk>/', views.validar_saldo_favor_proveedor, name='validar-saldo-favor-proveedor'),
+    path('rechazar_ajuste_proveedor/<int:pk>/', views.rechazar_ajuste_proveedor, name='rechazar-ajuste-proveedor'),
     ]

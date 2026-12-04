@@ -950,7 +950,7 @@ def eliminar_factura_gasto(request, pk):
             f'Factura eliminada',
             body=html_message,
             from_email=settings.DEFAULT_FROM_EMAIL,
-            to=[gasto.staff.staff.staff.email],
+            to=[gasto.staff.staff.staff.email, perfil.staff.staff.staff.email],
             headers={'Content-Type': 'text/html'}
             )
         email.content_subtype = "html " # Importante para que se interprete como HTML
@@ -4595,16 +4595,9 @@ def convert_excel_vales_rosas(vales):
         )
     )
 
-    response['Content-Disposition'] = (
-        f'attachment; '
-        f'filename=Matriz_vales_rosas_{dt.date.today()}.xlsx'
-    )
+    response['Content-Disposition'] = (f'attachment; filename=Matriz_vales_rosas_{dt.date.today()}.xlsx')
 
-    response.set_cookie(
-        'descarga_iniciada',
-        'true',
-        max_age=3
-    )
+    response.set_cookie('descarga_iniciada','true', max_age=3)
 
     output.close()
 

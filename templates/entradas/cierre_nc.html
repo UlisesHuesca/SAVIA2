@@ -1,114 +1,729 @@
+
 {% extends 'partials/base.html' %}
 {% load static %}
 {% load widget_tweaks %}
-{% load crispy_forms_tags %}
-<html>
-<head>
-{% block title %} Cierre NC {% endblock %}
-</head>
-<body>
+{% load humanize %}
+
+{% block title %}Cierre NC{% endblock %}
+
 {% block content %}
-<div class="row my-4">
-    <div class="col-md-4">
-    <script src="//cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+
+<div class="sv-page sv-page-with-navbar">
+
+    <!-- ENCABEZADO -->
+    <div class="sv-page-header">
+
+        <div>
+            <h1 class="sv-page-title">
+
+                <span class="sv-page-title-icon">
+                    <i class="fas fa-clipboard-check"></i>
+                </span>
+
+                Cierre de No Conformidad
+
+            </h1>
+
+            <p class="sv-page-subtitle">
+                Gestión de incidencias y resolución con proveedores
+            </p>
+        </div>
+
+        <div class="sv-page-actions">
+
+            <span class="sv-badge sv-badge-warning">
+                <i class="fas fa-exclamation-triangle"></i>
+                NC #{{ nc.id }}
+            </span>
+
+            <a href="{% url 'matriz-nc' %}"
+               class="sv-btn sv-btn-outline">
+
+                <i class="fas fa-arrow-left"></i>
+                Regresar
+
+            </a>
+
+        </div>
+
+    </div>
+
+    <form id="miFormulario"
+          method="POST"
+          enctype="multipart/form-data">
+
+        {% csrf_token %}
+
+        <!-- MENSAJES -->
         {% if messages %}
             {% for message in messages %}
-                {% if message.tags == "error" %}
-                <script>
-                Swal.fire({
-                    "title":"Error",
-                    "text":"{{message}}",
-                    "icon":"error",
-                })
-                </script>
-                {% else %}
-                <script>
-                Swal.fire({
-                    "title":"Excelente",
-                    "text":"{{message}}",
-                    "icon":"success",
-                })
-                </script>
-                {% endif %}
+
+                <div class="alert {% if message.tags == 'error' %}alert-danger{% else %}alert-success{% endif %}">
+
+                    {{ message }}
+
+                </div>
+
             {% endfor %}
         {% endif %}
-    </div>
-</div>
-<h6>&nbsp;</h6>
-<h6>&nbsp;</h6>
-<div class="col-6 offset-3" role="document">
-    
-    <div class="card">
-        <form  id='miFormulario' method = "POST" enctype="multipart/form-data">
-        <div class="card-header">
-            <h5 class="modal-title">Cierre NC</h5>
-        </div>
-        <div class="card-body">
-                {% csrf_token %}
-                <div class="alert alert-danger d-none" role="alert" id="alert">
-                   Debes agregar un documento soporte
-                </div>
-                <div class="alert alert-primary" role="alert">
-                    <h6><strong>Folio NC: {{nc.id}}</strong></h6>
-                </div>
-                <div class="alert alert-primary" role="alert">
-                    <h6><strong>Folio NC: {{nc.comentario}}</strong></h6>
-                </div>
-               
-                <div class="alert alert-primary" role="alert">
-                    <h6><strong>Producto: {{articulos_nc.articulo_comprado.producto.producto.articulos.producto.producto.nombre}}</strong></h6>
-                </div>
-                <div class="alert alert-primary" role="alert">
-                    <h6><strong>Cantidad: {{articulos_nc.cantidad}}</strong></h6>
-                </div>
-                    <label for="form.cantidad" class="col-auto col-form-label my-1"><strong>Cierre:</strong></label>
-                    <div class="col-12">
-                        {{ form.cierre|add_class:"form-control"}}
+
+        <!-- ERRORES -->
+        {% if form.errors %}
+
+            <div class="alert alert-danger">
+
+                <strong>
+                    <i class="fas fa-exclamation-circle"></i>
+                    Revisa la información capturada.
+                </strong>
+
+                {{ form.errors }}
+
+            </div>
+
+        {% endif %}
+
+        <div class="row g-3">
+
+            <!-- =========================================
+                 COLUMNA IZQUIERDA
+            ========================================== -->
+
+            <div class="col-12 col-lg-5">
+
+                <!-- INFORMACIÓN DE LA OC -->
+                <div class="sv-card">
+
+                    <div class="sv-card-header">
+
+                        <div>
+
+                            <span class="sv-card-kicker">
+                                Información general
+                            </span>
+
+                            <h5 class="sv-card-title">
+
+                                <i class="fas fa-file-alt"></i>
+                                Orden de compra
+
+                            </h5>
+
+                        </div>
+
+                        <span class="sv-folio">
+                            OC{{ nc.oc.folio }}
+                        </span>
+
                     </div>
-                    <label for="form.cantidad" class="col-auto col-form-label my-1"><strong>Imagen:</strong></label>
-                    <div class="col-12">
-                        {{form.image|add_class:"form-control"}}
+
+                    <div class="sv-card-body">
+
+                        <div class="mb-3">
+
+                            <span class="sv-card-kicker">
+                                Proveedor
+                            </span>
+
+                            <span class="sv-cell-title">
+                                {{ nc.oc.proveedor }}
+                            </span>
+
+                        </div>
+
+                        <div class="mb-3">
+
+                            <span class="sv-card-kicker">
+                                Distrito
+                            </span>
+
+                            <span class="sv-cell-title">
+                                {{ nc.oc.req.orden.distrito }}
+                            </span>
+
+                        </div>
+
+                        <div class="mb-3">
+
+                            <span class="sv-card-kicker">
+                                Estado financiero
+                            </span>
+
+                            {% if nc.oc.pagada %}
+
+                                <span class="sv-badge sv-badge-success">
+
+                                    <i class="fas fa-check-circle"></i>
+                                    Totalmente pagada
+
+                                </span>
+
+                            {% else %}
+
+                                <span class="sv-badge sv-badge-neutral">
+
+                                    Pago no completado
+
+                                </span>
+
+                            {% endif %}
+
+                        </div>
+
+                        <div class="sv-summary-card mb-3">
+
+                            <span class="sv-summary-icon">
+
+                                <i class="fas fa-dollar-sign"></i>
+
+                            </span>
+
+                            <div>
+
+                                <span class="sv-summary-label">
+                                    Importe original de la OC
+                                </span>
+
+                                <strong class="sv-summary-value">
+
+                                    ${{ nc.oc.costo_plus_adicionales|floatformat:2|intcomma }}
+
+                                </strong>
+
+                                <small class="text-muted">
+                                    {{ nc.oc.moneda }}
+                                </small>
+
+                            </div>
+
+                        </div>
+
+                        {% if nc.oc.pagada %}
+
+                            <div class="alert alert-warning mb-0">
+
+                                <i class="fas fa-lock me-1"></i>
+
+                                <strong>
+                                    OC protegida
+                                </strong>
+
+                                <div class="small mt-1">
+
+                                    La orden de compra está totalmente
+                                    pagada y no podrá ser modificada.
+
+                                </div>
+
+                            </div>
+
+                        {% endif %}
+
                     </div>
+
+                </div>
+
+                <!-- INFORMACIÓN DE LA NC -->
+                <div class="sv-card">
+
+                    <div class="sv-card-header">
+
+                        <h5 class="sv-card-title">
+
+                            <i class="fas fa-exclamation-triangle"></i>
+                            Información de la NC
+
+                        </h5>
+
+                    </div>
+
+                    <div class="sv-card-body">
+
+                        <div class="mb-3">
+
+                            <span class="sv-card-kicker">
+                                Tipo de No Conformidad
+                            </span>
+
+                            <span class="sv-cell-title">
+                                {{ nc.tipo_nc }}
+                            </span>
+
+                        </div>
+
+                        <div class="mb-3">
+
+                            <span class="sv-card-kicker">
+                                Registrada por
+                            </span>
+
+                            <span class="sv-cell-title">
+                                {{ nc.almacenista.staff.staff.first_name }} {{ nc.almacenista.staff.staff.last_name }}
+                            </span>
+
+                        </div>
+
+                        <div class="mb-3">
+
+                            <span class="sv-card-kicker">
+                                Fecha de registro
+                            </span>
+
+                            <span class="sv-cell-title">
+                                {{ nc.nc_date|date:"d/m/Y" }}
+                            </span>
+
+                        </div>
+
+                        <div>
+
+                            <span class="sv-card-kicker">
+                                Motivo de la incidencia
+                            </span>
+
+                            <div class="sv-bg-light border rounded p-3">
+
+                                {{ nc.comentario|default:"Sin comentarios" }}
+
+                            </div>
+
+                        </div>
+
+                    </div>
+
+                </div>
+
+                <!-- MATERIALES AFECTADOS -->
+                <div class="sv-card">
+
+                    <div class="sv-card-header">
+
+                        <h5 class="sv-card-title">
+
+                            <i class="fas fa-boxes"></i>
+                            Materiales afectados
+
+                        </h5>
+
+                    </div>
+
+                    <div class="sv-table-wrap">
+
+                        <table class="sv-table"
+                               style="min-width: 0;">
+
+                            <thead>
+
+                                <tr>
+
+                                    <th>Producto</th>
+
+                                    <th class="text-end">
+                                        Cantidad
+                                    </th>
+
+                                </tr>
+
+                            </thead>
+
+                            <tbody>
+
+                                {% for articulo in articulos_nc %}
+
+                                    <tr>
+
+                                        <td>
+
+                                            <span class="sv-cell-title">
+
+                                                {{ articulo.articulo_comprado.producto.producto.articulos.producto.producto.nombre }}
+
+                                            </span>
+
+                                        </td>
+
+                                        <td class="text-end">
+
+                                            {{ articulo.cantidad|floatformat:2|intcomma }}
+
+                                        </td>
+
+                                    </tr>
+
+                                {% empty %}
+
+                                    <tr>
+
+                                        <td colspan="2"
+                                            class="sv-empty">
+
+                                            <span class="sv-empty-icon">
+
+                                                <i class="fas fa-box-open"></i>
+
+                                            </span>
+
+                                            <span class="sv-empty-title">
+
+                                                Sin artículos asociados
+
+                                            </span>
+
+                                        </td>
+
+                                    </tr>
+
+                                {% endfor %}
+
+                            </tbody>
+
+                        </table>
+
+                    </div>
+
+                </div>
+
+            </div>
+
+            <!-- =========================================
+                 COLUMNA DERECHA
+            ========================================== -->
+
+            <div class="col-12 col-lg-7">
+
+                <div class="sv-card">
+
+                    <div class="sv-card-header">
+
+                        <div>
+
+                            <span class="sv-card-kicker">
+                                Resolución
+                            </span>
+
+                            <h5 class="sv-card-title">
+
+                                <i class="fas fa-clipboard-check"></i>
+                                Cierre de No Conformidad
+
+                            </h5>
+
+                            <p class="sv-card-subtitle">
+
+                                Registra el acuerdo establecido
+                                con el proveedor.
+
+                            </p>
+
+                        </div>
+
+                    </div>
+
+                    <div class="sv-card-body">
+
+                        <!-- TIPO DE CIERRE -->
+                        <div class="mb-4">
+
+                            <label class="form-label fw-bold"
+                                   for="{{ form.cierre.id_for_label }}">
+
+                                Resolución acordada
+
+                            </label>
+
+                            {{ form.cierre|add_class:"form-select" }}
+
+                            {{ form.cierre.errors }}
+
+                        </div>
+
+                        <!-- REACTIVAR ENTRADA -->
+                        <div id="seccionReactivar"
+                             class="alert alert-secondary d-none">
+
+                            <strong>
+
+                                <i class="fas fa-truck me-1"></i>
+                                Reactivación de entrada
+
+                            </strong>
+
+                            <p class="small mb-0 mt-2">
+
+                                Se habilitará nuevamente la recepción
+                                del material pendiente. No se generará
+                                una recuperación financiera.
+
+                            </p>
+
+                        </div>
+
+                        <!-- AJUSTE FINANCIERO -->
+                        <div id="seccionFinanciera"
+                             class="d-none mb-4">
+
+                            <div class="sv-card border-success">
+
+                                <div class="sv-card-header">
+
+                                    <div>
+
+                                        <span class="sv-card-kicker">
+
+                                            Tesorería
+
+                                        </span>
+
+                                        <h5 class="sv-card-title">
+
+                                            <i class="fas fa-wallet text-success"></i>
+                                            Recuperación financiera
+
+                                        </h5>
+
+                                    </div>
+
+                                    <span class="sv-badge sv-badge-warning">
+
+                                        Pendiente de validar
+
+                                    </span>
+
+                                </div>
+
+                                <div class="sv-card-body">
+
+                                    <div class="alert alert-success">
+
+                                        <i class="fas fa-info-circle me-1"></i>
+
+                                        Se generará una solicitud de
+                                        recuperación financiera pendiente
+                                        de validación por Tesorería.
+
+                                        La OC original permanecerá
+                                        sin modificaciones comerciales.
+
+                                    </div>
+
+                                    <!-- IMPORTE -->
+                                    <div class="mb-3">
+
+                                        <label class="form-label fw-bold"
+                                               for="{{ form.monto_ajuste.id_for_label }}">
+
+                                            Importe acordado con el proveedor
+
+                                        </label>
+
+                                        <div class="input-group">
+
+                                            <span class="input-group-text">
+                                                $
+                                            </span>
+
+                                            {{ form.monto_ajuste|add_class:"form-control" }}
+
+                                            <span class="input-group-text">
+
+                                                {{ nc.oc.moneda }}
+
+                                            </span>
+
+                                        </div>
+
+                                        {{ form.monto_ajuste.errors }}
+
+                                    </div>
+
+                                    <!-- MOTIVO -->
+                                    <div class="mb-3">
+
+                                        <label class="form-label fw-bold"
+                                               for="{{ form.motivo_ajuste.id_for_label }}">
+
+                                            Motivo de la recuperación
+
+                                        </label>
+
+                                        {{ form.motivo_ajuste|add_class:"form-control" }}
+
+                                        {{ form.motivo_ajuste.errors }}
+
+                                    </div>
+
+                                    <!-- COMPROBANTE -->
+                                    <div class="mb-3">
+
+                                        <label class="form-label fw-bold"
+                                               for="{{ form.comprobante_ajuste.id_for_label }}">
+
+                                            Comprobante del ajuste (PDF)
+
+                                        </label>
+
+                                        {{ form.comprobante_ajuste|add_class:"form-control" }}
+
+                                        {{ form.comprobante_ajuste.errors }}
+
+                                        <small class="text-muted">
+
+                                            Evidencia del acuerdo
+                                            establecido con el proveedor.
+
+                                        </small>
+
+                                    </div>
+
+                                    <hr>
+
+                                    <div class="d-flex justify-content-between
+                                                align-items-center flex-wrap gap-2">
+
+                                        <span class="text-muted small">
+
+                                            Tipo de recuperación
+
+                                        </span>
+
+                                        <span id="tipoRecuperacion"
+                                              class="sv-badge sv-badge-success">
+
+                                        </span>
+
+                                    </div>
+
+                                </div>
+
+                            </div>
+
+                        </div>
+
+           
+                    </div>
+
+                    <!-- BOTONES -->
+                    <div class="sv-card-footer
+                                d-flex justify-content-end
+                                flex-wrap gap-2">
+
+                        <a href="{% url 'matriz-nc' %}"
+                           class="sv-btn sv-btn-outline">
+
+                            <i class="fas fa-times"></i>
+                            Cancelar
+
+                        </a>
+
+                        <button type="submit"
+                                id="crear"
+                                class="sv-btn sv-btn-success">
+
+                            <i class="fas fa-check"></i>
+                            Cerrar No Conformidad
+
+                        </button>
+
+                    </div>
+
+                </div>
+
+            </div>
+
         </div>
-        <div class="card-footer">
-                <button class="btn btn-success col-2" id="crear" type="submit" >Crear</button>
-                <a type="button" class="btn btn-secondary" id="cerrar" data-bs-dismiss="modal">Cerrar</a>
-        </div>
-        </form>
-    </div>
-    
+
+    </form>
+
 </div>
 
-<!--Este es el modal-->
-<div class="modal fade" id ="dialog" tabindex="-1" role="dialog">
-    <div class="modal-dialog modal-lg" id="document" role="document">
-
-    </div>
-</div>
-<!--AJAX CALL-->
-<script src="https://code.jquery.com/jquery-3.6.0.min.js" integrity="sha256-/xUj+3OJU5yExlq6GSYGSHk7tPXikynS7ogEvDej/m4=" crossorigin="anonymous"></script>
-<script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
-<script src="//cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
 
-var form = document.getElementById('miFormulario');
+document.addEventListener('DOMContentLoaded', function () {
 
-form.addEventListener('submit', function(event) {
-  event.preventDefault();  // Detiene el envío del formulario  
-  var cierre = document.getElementById('id_cierre').value;
-  var imagen = document.getElementById('id_image').files.length;  // Verifica si hay un archivo seleccionado
-  var alert = document.getElementById('alert')
-    console.log(cierre)
-  // Verifica si el cierre es '1' o '2' y si no hay imagen seleccionada
-  if ((cierre === '1' || cierre === '2') && imagen === 0) {
-    alert.classList.remove('d-none')
-  } else{
-    alert.classList.add('d-none')
-    form.submit()
-  }
+    const cierre = document.getElementById('id_cierre');
+
+    const monto = document.getElementById('id_monto_ajuste');
+
+    const motivo = document.getElementById('id_motivo_ajuste');
+
+    const comprobante = document.getElementById(
+        'id_comprobante_ajuste'
+    );
+
+    const seccionFinanciera = document.getElementById(
+        'seccionFinanciera'
+    );
+
+    const seccionReactivar = document.getElementById(
+        'seccionReactivar'
+    );
+
+    const tipoRecuperacion = document.getElementById(
+        'tipoRecuperacion'
+    );
+
+    const ocPagada = {% if nc.oc.pagada %}true{% else %}false{% endif %};
+
+    function actualizarFormulario() {
+
+        const opcion = (
+            cierre.options[cierre.selectedIndex]?.text || ''
+        ).trim().toLowerCase();
+
+        const esDevolucion = opcion === 'regresar monto';
+
+        const esSaldoFavor = opcion === 'saldo a favor';
+
+        const esReactivar = cierre.value === '3';
+
+        const requiereAjuste = ocPagada && (
+            esDevolucion || esSaldoFavor
+        );
+
+        // Visibilidad de las secciones
+        seccionFinanciera.classList.toggle(
+            'd-none',
+            !requiereAjuste
+        );
+
+        seccionReactivar.classList.toggle(
+            'd-none',
+            !esReactivar
+        );
+
+        // Campos obligatorios
+        monto.required = requiereAjuste;
+        motivo.required = requiereAjuste;
+        comprobante.required = requiereAjuste;
+
+        // Habilitar o deshabilitar campos
+        monto.disabled = !requiereAjuste;
+        motivo.disabled = !requiereAjuste;
+        comprobante.disabled = !requiereAjuste;
+
+        // Tipo de recuperación
+        if (esDevolucion) {
+
+            tipoRecuperacion.textContent = 'Devolución monetaria';
+
+        } else if (esSaldoFavor) {
+
+            tipoRecuperacion.textContent = 'Saldo a favor';
+
+        } else {
+
+            tipoRecuperacion.textContent = '';
+
+        }
+
+    }
+
+    cierre.addEventListener('change', actualizarFormulario);
+
+    actualizarFormulario();
+
 });
 
 </script>
+
 {% endblock %}
-</body>
-</html>

@@ -1,5 +1,6 @@
 from django.contrib import admin
-from .models import Cuenta, Pago, Facturas, Comprobante_saldo_favor, Tipo_Pago, Saldo_Cuenta, Complemento_Pago, EstadoCuenta
+from .models import (Cuenta, Pago, Facturas, Comprobante_saldo_favor, Tipo_Pago, Saldo_Cuenta, Complemento_Pago, 
+                     EstadoCuenta, AjusteProveedor)
 from user.models import Profile
 
 class CuentaAdmin(admin.ModelAdmin):
@@ -15,11 +16,7 @@ class CuentaAdmin(admin.ModelAdmin):
                 'staff__staff__last_name',
             )
 
-        return super().formfield_for_manytomany(
-            db_field,
-            request,
-            **kwargs,
-        )
+        return super().formfield_for_manytomany(db_field, request, **kwargs,)
 
 class PagoAdmin(admin.ModelAdmin):
     list_display = ('id','oc','gasto','viatico','tesorero','monto', 'hecho','tipo','cuenta','pagado_real','distrito','control_documentos')
@@ -64,3 +61,13 @@ admin.site.register(Tipo_Pago, TipoPagoAdmin)
 admin.site.register(Saldo_Cuenta, Saldo_Cuenta_Admin)
 
 admin.site.register(EstadoCuenta)
+
+#Nuevos estilos de registro en el admin
+@admin.register(AjusteProveedor)
+class AjusteProveedorAdmin(admin.ModelAdmin):
+
+    list_display = ('id', 'oc', 'nc', 'origen', 'tipo', 'monto', 'esta_aprobado', 'creado_por', 'creado_en', 'aprobado_por', 'pago',)
+    list_filter = ('origen', 'tipo','esta_aprobado', 'creado_en',)
+    search_fields = ('oc__folio','nc__id','motivo',)
+    raw_id_fields = ('oc','creado_por','cfdi','pago')
+    ordering = ('-id',)

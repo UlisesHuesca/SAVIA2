@@ -3,7 +3,7 @@ from .models import Pago, Facturas, Cuenta
 from compras.models import Compra
 from gastos.models import Solicitud_Gasto
 from viaticos.models import Solicitud_Viatico
-from tesoreria.models import Comprobante_saldo_favor, Saldo_Cuenta, EstadoCuenta
+from tesoreria.models import Comprobante_saldo_favor, Saldo_Cuenta, EstadoCuenta, AjusteProveedor
 
 class PagoForm(forms.ModelForm):
     class Meta:
@@ -153,3 +153,86 @@ class EstadoCuentaForm(forms.ModelForm):
         """
         periodo = self.cleaned_data["periodo"]
         return periodo.replace(day=1)
+
+class AjusteProveedorForm(forms.ModelForm):
+
+    class Meta:
+        model = AjusteProveedor
+
+        fields = ['oc', 'nc', 'origen', 'tipo', 'monto', 'motivo', 'comprobante_pdf',]
+
+        widgets = {
+            'oc': forms.Select(attrs={
+                'class': 'form-select'
+            }),
+            'nc': forms.Select(attrs={
+                'class': 'form-select'
+            }),
+            'origen': forms.Select(attrs={
+                'class': 'form-select'
+            }),
+            'tipo': forms.Select(attrs={
+                'class': 'form-select'
+            }),
+            'monto': forms.NumberInput(attrs={
+                'class': 'form-control',
+                'step': '0.0001'
+            }),
+            'motivo': forms.Textarea(attrs={
+                'class': 'form-control',
+                'rows': 3
+            }),
+            'comprobante_pdf': forms.ClearableFileInput(attrs={
+                'class': 'form-control',
+                'accept': '.pdf'
+            }),
+        }
+
+    def clean(self):
+
+        cleaned_data = super().clean()
+
+        origen = cleaned_data.get('origen')
+        nc = cleaned_data.get('nc')
+
+        if origen == 'NO_CONFORMIDAD' and not nc:
+
+            self.add_error(
+                'nc',
+                'Debes seleccionar una No Conformidad.'
+            )
+
+        return cleaned_data
+
+class DevolucionProveedorForm(forms.ModelForm):
+
+    class Meta:
+        model = Pago
+
+        fields = ['cuenta', 'pagado_real', 'comentario', 'comprobante_pago',]
+
+        widgets = {
+            'cuenta': forms.Select(attrs={
+                'class': 'form-select',
+            }),
+            'pagado_real': forms.DateInput(attrs={
+                'class': 'form-control',
+                'type': 'date',
+            }),
+            'comentario': forms.Textarea(attrs={
+                'class': 'form-control',
+                'rows': 3,
+            }),
+            'comprobante_pago': forms.ClearableFileInput(attrs={
+                'class': 'form-control',
+                'accept': '.pdf',
+            }),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        self.fields['cuenta'].required = True
+        self.fields['pagado_real'].required = True
+        self.fields['comprobante_pago'].required = False
+        self.fields['comentario'].required = False
