@@ -51,4 +51,5 @@ urlpatterns = [
     path('validar_devolucion_proveedor/<int:pk>/', views.validar_devolucion_proveedor, name='validar-devolucion-proveedor'),
     path('validar_saldo_favor_proveedor/<int:pk>/', views.validar_saldo_favor_proveedor, name='validar-saldo-favor-proveedor'),
     path('rechazar_ajuste_proveedor/<int:pk>/', views.rechazar_ajuste_proveedor, name='rechazar-ajuste-proveedor'),
+    path('aplicar_credito/<int:pk>/<int:credito_id>/', views.aplicar_credito, name='aplicar-credito'),
     ]

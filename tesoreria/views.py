@@ -28,7 +28,7 @@ from compras.views import dof, attach_oc_pdf, attach_antisoborno_pdf, attach_cod
 from compras.utils import obtener_correcciones_oc, CAMPOS_COMERCIALES_OC
 from dashboard.models import Subproyecto, Producto_Calidad
 from utils.email_theme import obtener_tema_correo
-from .models import Pago, Cuenta, Facturas, Comprobante_saldo_favor, Saldo_Cuenta, Tipo_Pago, Complemento_Pago, EstadoCuenta, AjusteProveedor
+from .models import Pago, Cuenta, Facturas, Comprobante_saldo_favor, Saldo_Cuenta, Tipo_Pago, Complemento_Pago, EstadoCuenta, AjusteProveedor, AplicacionCredito
 from gastos.models import Solicitud_Gasto, Articulo_Gasto, Factura, ValeRosa
 from gastos.views import render_pdf_gasto, crear_pdf_cfdi_gasto, generar_pdf_vale_rosa, crear_pdf_cfdi_buffer as cfdi_buffer
 from gastos.services.cfdi import extraer_datos_del_xml, eliminar_caracteres_invalidos
@@ -64,7 +64,7 @@ from xml.sax.saxutils import escape
 
 
 from datetime import date, datetime, timedelta, time as datetime_time
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 import decimal
 import os
 import io
@@ -750,8 +750,11 @@ def compras_pagos(request, pk):
         cuentas = Cuenta.objects.filter(moneda__nombre = 'REAIS')
         remanente = compra.costo_plus_adicionales - suma_pago
 
-    #if usuario.tipo.nombre == "SUPERINTENDENCIA_BRASIL":
-    #    cuentas = Cuenta.objects.filter(distrito__nombre = 'BRASIL')
+    # Descontar las notas de crédito aplicadas
+
+    monto_creditos_aplicados = compra.monto_creditos_aplicados
+
+    remanente -= monto_creditos_aplicados
 
 
     cuentas_para_select2 = [
@@ -1042,6 +1045,7 @@ def compras_pagos(request, pk):
         'remanente':remanente,
         'creditos_disponibles': creditos_disponibles,
         'total_creditos_disponibles': total_creditos_disponibles,
+        'monto_creditos_aplicados': monto_creditos_aplicados,
     }
 
     return render(request, 'tesoreria/compras_pagos.html',context)
@@ -4241,7 +4245,7 @@ def mis_comprobaciones_gasto(request):
                         if factura.emisor is not None:
                             suma += decimal.Decimal(str(factura.emisor["total"]))
 
-                    except (KeyError, TypeError, ValueError, decimal.InvalidOperation):
+                    except (KeyError, TypeError, ValueError, InvalidOperation):
                         pass
 
                 gasto.suma_total_facturas = suma
@@ -7884,6 +7888,114 @@ def validar_saldo_favor_proveedor(request, pk):
     }
 
     return render(request, 'tesoreria/validar_saldo_favor_proveedor.html', context)
+
+@perfil_seleccionado_required
+@require_POST
+@transaction.atomic
+def aplicar_credito(request, pk, credito_id):
+
+    pk_usuario = request.session.get('selected_profile_id')
+    usuario = get_object_or_404(Profile, id=pk_usuario)
+    almacenes_distritos = set(usuario.almacen.values_list('distrito__id', flat=True))
+
+    # Utilizar aquí la definición de almacenes_distritos
+    # que tenemos en nuestra matriz de Tesorería.
+
+    compra = get_object_or_404(Compra.objects.select_for_update(), id=pk, req__orden__distrito__in=almacenes_distritos)
+
+    credito = get_object_or_404(
+        AjusteProveedor.objects.select_for_update(),
+        id=credito_id,
+        tipo='SALDO_FAVOR',
+        esta_aprobado=True,
+        oc__proveedor=compra.proveedor,
+        oc__moneda=compra.moneda,
+        oc__req__orden__distrito=compra.req.orden.distrito
+    )
+
+    # =========================================
+    # OBTENER MONTO A APLICAR
+    # =========================================
+
+    try:
+        monto_credito = Decimal(
+            request.POST.get('monto_credito', '0')
+        )
+
+    except InvalidOperation:
+
+        messages.warning(request, 'El monto no es válido.')
+        return redirect('compras-pagos', pk=compra.id)
+
+    # =========================================
+    # CALCULAR REMANENTE
+    # =========================================
+
+    monto_pagado = compra.monto_pagado or Decimal('0.00')
+
+    monto_creditos_aplicados = compra.monto_creditos_aplicados
+
+    monto_liquidado = monto_pagado + monto_creditos_aplicados
+
+    remanente = compra.costo_plus_adicionales - monto_liquidado
+
+    # =========================================
+    # VALIDACIONES
+    # =========================================
+
+    if compra.pagada or credito.oc_id == compra.id:
+
+        messages.warning(request, 'No es posible aplicar el crédito a esta OC.')
+
+        return redirect('compras-pagos', pk=compra.id)
+
+    if not monto_credito.is_finite() or monto_credito <= 0:
+
+        messages.warning(request, 'El monto debe ser mayor a cero.')
+
+        return redirect('compras-pagos', pk=compra.id)
+
+    if monto_credito > credito.saldo_disponible:
+
+        messages.warning(request, 'El monto supera el saldo disponible del crédito.')
+
+        return redirect('compras-pagos', pk=compra.id)
+
+    if monto_credito > remanente:
+
+        messages.warning(request, 'El crédito supera el remanente de la OC.')
+
+        return redirect('compras-pagos', pk=compra.id)
+
+    # =========================================
+    # REGISTRAR APLICACIÓN
+    # =========================================
+
+    AplicacionCredito.objects.create(
+        ajuste=credito,
+        oc=compra,
+        monto=monto_credito,
+        aplicado_por=usuario
+    )
+
+    # =========================================
+    # ACTUALIZAR LIQUIDACIÓN DE LA OC
+    # =========================================
+
+    monto_liquidado += monto_credito
+
+    if monto_liquidado >= compra.costo_plus_adicionales:
+
+        compra.pagada = True
+        compra.save(update_fields=['pagada'])
+
+    messages.success(
+        request,
+        f'Se aplicó correctamente un crédito de '
+        f'${monto_credito:,.2f} a la OC{compra.folio}.'
+    )
+
+    return redirect('compras-pagos', pk=compra.id)
 
 @perfil_seleccionado_required
 def rechazar_ajuste_proveedor(request, pk):
