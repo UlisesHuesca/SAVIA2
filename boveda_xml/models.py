@@ -1,7 +1,9 @@
 from django.core.validators import FileExtensionValidator
 import xml.etree.ElementTree as ET 
+from datetime import datetime
 from django.db import models
 from django.utils import timezone
+
 
 
 class CFDI(models.Model):
@@ -32,7 +34,7 @@ class CFDI(models.Model):
     factura_compra = models.OneToOneField('tesoreria.Facturas',  on_delete=models.SET_NULL, related_name='cfdi_boveda_compra', null=True, blank=True, verbose_name='Factura de compra vinculada',)
     factura_gasto = models.OneToOneField('gastos.Factura', on_delete=models.SET_NULL, related_name='cfdi_boveda_gasto', null=True, blank=True, verbose_name='Factura de gasto vinculada',)
     factura_viatico = models.OneToOneField('viaticos.Viaticos_Factura', on_delete=models.SET_NULL, related_name='cfdi_boveda_viatico', null=True, blank=True, verbose_name='Factura de viático vinculada',)
-    factura_pago = models.OneToOneField('tesoreria.Complemento_Pago', on_delete=models.SET_NULL, related_name='cfdi_boveda_viatico', null=True,blank=True,verbose_name= 'Complemento de pago vinculado', )
+    factura_pago = models.OneToOneField('tesoreria.Complemento_Pago', on_delete=models.SET_NULL, related_name='cfdi_boveda_pago', null=True,blank=True,verbose_name= 'Complemento de pago vinculado', )
     # Identificación fiscal
     uuid = models.CharField(max_length=36, unique=True, db_index=True, verbose_name='UUID',)
     version_cfdi = models.CharField(max_length=10, null=True, blank=True, verbose_name='Versión CFDI',)
@@ -129,10 +131,10 @@ class CFDI(models.Model):
         uuids = []
 
         for docto in root.findall(
-            'cfdi: Complemento/pago:Pagos/pago:Pago/pago:DoctoRelacionado',
+            'cfdi:Complemento/pago:Pagos/pago:Pago/pago:DoctoRelacionado',
             ns,
         ):
-            uuid = (docto.get('IdDcoumento') or '').strip().upper()
+            uuid = (docto.get('IdDocumento') or '').strip().upper()
             if uuid and uuid not in uuids: 
                 uuids.append(uuid)
                 
