@@ -8,7 +8,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ('boveda_xml', '0004_cfdi_factura_viatico'),
-        ('tesoreria', '0039_alter_ajusteproveedor_options_and_more'),
+        ('tesoreria', '0037_alter_ajusteproveedor_options_and_more'),
     ]
 
     operations = [
