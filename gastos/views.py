@@ -950,7 +950,7 @@ def eliminar_factura_gasto(request, pk):
             f'Factura eliminada',
             body=html_message,
             from_email=settings.DEFAULT_FROM_EMAIL,
-            to=[gasto.staff.staff.staff.email, perfil.staff.staff.staff.email],
+            to=[gasto.staff.staff.staff.email, perfil.staff.staff.email],
             headers={'Content-Type': 'text/html'}
             )
         email.content_subtype = "html " # Importante para que se interprete como HTML
