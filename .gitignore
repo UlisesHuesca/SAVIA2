@@ -16,6 +16,12 @@ savia2_service_log.txt
 nginx.conf
 *.csv
 temp_qr.png
+# Migraciones de Django
+*/migrations/.py
+!**/migrations/_init_.py
+
+# Archivos compilados
+**/migrations/_pycache_/
 
 # ==========================================
 # SAVIA - Auditorías locales de seguridad

@@ -21,7 +21,7 @@ from django.views.decorators.http import require_POST
 from smtplib import SMTPException
 
 from user.models import Distrito, Empresa
-from compras.models import ArticuloComprado, Compra, TipoPrioridad
+from compras.models import ArticuloComprado, Compra, TipoPrioridad, Evidencia
 from compras.forms import EvidenciaForm, CategoriaEvidencia
 from compras.filters import CompraFilter
 from compras.views import dof, attach_oc_pdf, attach_antisoborno_pdf, attach_codigo_etica_pdf, attach_aviso_privacidad_pdf, attach_politica_proveedor, generar_pdf_nueva #convert_excel_matriz_compras
@@ -1296,46 +1296,28 @@ def matriz_pagos(request):
             Q(gasto__tipo__tipo='NOMINA')
         )
 
-        vales_gasto_aprobados = ValeRosa.objects.filter(
-            gasto_id=OuterRef('gasto_id'),
-            esta_aprobado=True,
-        )
+        vales_gasto_aprobados = ValeRosa.objects.filter(gasto_id=OuterRef('gasto_id'), esta_aprobado=True,)
 
-        vales_viatico_aprobados = ValeRosa.objects.filter(
-            viatico_id=OuterRef('viatico_id'),
-            esta_aprobado=True,
-        )
+        vales_viatico_aprobados = ValeRosa.objects.filter(viatico_id=OuterRef('viatico_id'), esta_aprobado=True,)
 
+        facturas_oc = Facturas.objects.filter(oc=OuterRef('oc'), hecho=True)
 
-        facturas_oc = Facturas.objects.filter(
-            oc=OuterRef('oc'),
-            hecho=True
-        )
+        facturas_oc_pendientes = facturas_oc.exclude(autorizada = True)
 
-        facturas_oc_pendientes = facturas_oc.exclude(
-            autorizada = True
-        )
+        facturas_gasto = Factura.objects.filter(solicitud_gasto=OuterRef('gasto'), hecho=True)
 
-        facturas_gasto = Factura.objects.filter(
-            solicitud_gasto=OuterRef('gasto'),
-            hecho=True
-        )
+        facturas_gasto_pendientes = facturas_gasto.exclude(autorizada = True)
 
-        facturas_gasto_pendientes = facturas_gasto.exclude(
-            autorizada = True
-        )
+        facturas_viatico = Viaticos_Factura.objects.filter(solicitud_viatico=OuterRef('viatico'), hecho=True)
 
-       
+        facturas_viatico_pendientes = facturas_viatico.exclude(autorizada = True)
 
-        facturas_viatico = Viaticos_Factura.objects.filter(
-            solicitud_viatico=OuterRef('viatico'),
-            hecho=True
-        )
+        evidencias_oc = Evidencia.objects.filter(oc_id=OuterRef('oc_id'), hecho=True)
 
-        facturas_viatico_pendientes = facturas_viatico.exclude(
-            autorizada = True
-        )
-        
+        evidencias_gasto = Evidencia.objects.filter(gasto_id=OuterRef('gasto_id'), hecho=True)
+
+        evidencias_viatico = Evidencia.objects.filter(viatico_id=OuterRef('viatico_id'),hecho=True)
+                
         pagos = (Pago.objects
             .filter(filtro_pagos, hecho=True)
             .select_related(
@@ -1366,6 +1348,9 @@ def matriz_pagos(request):
             tiene_vale_viatico_aprobado=Exists(
                 vales_viatico_aprobados
             ),
+            tiene_evidencia_oc=Exists(evidencias_oc),
+            tiene_evidencia_gasto=Exists(evidencias_gasto),
+            tiene_evidencia_viatico=Exists(evidencias_viatico)
         )
         .annotate(
             estado_facturas=Case(
@@ -1410,13 +1395,18 @@ def matriz_pagos(request):
             ),
             tiene_documentos_para_envio=Case(
                 When(
-                    gasto__isnull=False,
-                    tiene_vale_gasto_aprobado=True,
+                    oc__isnull=False,
+                    tiene_evidencia_oc=True,
                     then=Value(True),
                 ),
                 When(
-                    viatico__isnull=False,
-                    tiene_vale_viatico_aprobado=True,
+                    Q(gasto__isnull=False) &
+                    (Q(tiene_evidencia_gasto=True) | Q(tiene_vale_gasto_aprobado=True)),
+                    then=Value(True),
+                ),
+                When(
+                    Q(viatico__isnull=False) &
+                    (Q(tiene_vale_viatico_aprobado=True) | Q(tiene_evidencia_viatico=True)),
                     then=Value(True),
                 ),
                 default=Value(False),
@@ -1443,34 +1433,27 @@ def matriz_pagos(request):
             Q(gasto__distrito__in=almacenes_distritos, gasto__autorizar2=True)
         )
 
-        facturas_oc = Facturas.objects.filter(
-            oc=OuterRef('oc'),
-            hecho=True
-        )
-
-        facturas_oc_pendientes = facturas_oc.exclude(
-            autorizada=True
-        )
-
-        facturas_gasto = Factura.objects.filter(
-            solicitud_gasto=OuterRef('gasto'),
-            hecho=True
-        )
-
-        facturas_gasto_pendientes = facturas_gasto.exclude(
-            autorizada=True
-        )
-
+        vales_gasto_aprobados = ValeRosa.objects.filter(gasto_id=OuterRef('gasto_id'), esta_aprobado=True,)
         
+        vales_viatico_aprobados = ValeRosa.objects.filter(viatico_id=OuterRef('viatico_id'), esta_aprobado=True,)
 
-        facturas_viatico = Viaticos_Factura.objects.filter(
-            solicitud_viatico=OuterRef('viatico'),
-            hecho=True
-        )
+        facturas_oc = Facturas.objects.filter(oc=OuterRef('oc'), hecho=True)
 
-        facturas_viatico_pendientes = facturas_viatico.exclude(
-            autorizada=True
-        )
+        facturas_oc_pendientes = facturas_oc.exclude(autorizada=True)
+
+        facturas_gasto = Factura.objects.filter(solicitud_gasto=OuterRef('gasto'), hecho=True)
+
+        facturas_gasto_pendientes = facturas_gasto.exclude(autorizada=True)
+
+        facturas_viatico = Viaticos_Factura.objects.filter(solicitud_viatico=OuterRef('viatico'), hecho=True)
+
+        facturas_viatico_pendientes = facturas_viatico.exclude(autorizada=True)
+
+        evidencias_oc = Evidencia.objects.filter(oc_id=OuterRef('oc_id'), hecho=True)
+        
+        evidencias_gasto = Evidencia.objects.filter(gasto_id=OuterRef('gasto_id'), hecho=True)
+        
+        evidencias_viatico = Evidencia.objects.filter(viatico_id=OuterRef('viatico_id'),hecho=True)
 
         pagos = (
             Pago.objects
@@ -1496,6 +1479,11 @@ def matriz_pagos(request):
 
             tiene_facturas_viatico=Exists(facturas_viatico),
             pendientes_viatico=Exists(facturas_viatico_pendientes),
+            tiene_vale_gasto_aprobado=Exists(vales_gasto_aprobados),
+            tiene_vale_viatico_aprobado=Exists(vales_viatico_aprobados),
+            tiene_evidencia_oc=Exists(evidencias_oc),
+            tiene_evidencia_gasto=Exists(evidencias_gasto),
+            tiene_evidencia_viatico=Exists(evidencias_viatico)
         )
         .annotate(
             estado_facturas=Case(
@@ -1537,7 +1525,26 @@ def matriz_pagos(request):
 
                 default=Value('pendientes'),
                 output_field=CharField()
-            )
+            ),
+            tiene_documentos_para_envio=Case(
+                When(
+                    oc__isnull=False,
+                    tiene_evidencia_oc=True,
+                    then=Value(True),
+                ),
+                When(
+                    Q(gasto__isnull=False) &
+                    (Q(tiene_evidencia_gasto=True) | Q(tiene_vale_gasto_aprobado=True)),
+                    then=Value(True),
+                ),
+                When(
+                    Q(viatico__isnull=False) &
+                    (Q(tiene_vale_viatico_aprobado=True) | Q(tiene_evidencia_viatico=True)),
+                    then=Value(True),
+                ),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
         )
             .order_by('-pagado_real')
         )
@@ -1913,8 +1920,15 @@ def matriz_pagos(request):
                         factura.autorizada = True
                         factura.autorizada_el = timezone.now()  # Opcional
                         factura.save()
+                        facturas_validadas += 1
 
-            messages.success(request, f'{len(pago_ids)} pagos validados correctamente.')
+            if facturas_validadas > 0:
+                messages.success(request, f'{len(pago_ids)} pagos validados correctamente.')
+            elif not pago_ids:
+                messages.warning(request,'No seleccionaste ningún pago para validación.')
+            else:
+                messages.warning(request,'No se validó ninguna factura. Los pagos seleccionados no tienen facturas pendientes de validación.')
+                
             return redirect('matriz-pagos') 
         elif 'btnImprimir' in request.POST:
             pago_ids = request.POST.getlist('imprimir_ids')

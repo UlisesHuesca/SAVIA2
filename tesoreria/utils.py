@@ -5,12 +5,21 @@ import os
 import zipfile
 from io import BytesIO
 
-from datetime import date, datetime
-from django.utils import timezone
-import xml.etree.ElementTree as ET
+
+from django.db.models import (Exists, OuterRef, Case, When, Value, CharField, BooleanField, Q, Subquery,)
 from django.http import HttpResponse
+from django.utils import timezone
+
+from datetime import date, datetime
+import xml.etree.ElementTree as ET
 from openpyxl import Workbook
 from openpyxl.styles import numbers
+ 
+
+from gastos.models import Factura, ValeRosa
+from viaticos.models import Viaticos_Factura
+
+
 
 # Importar desde sus módulos actuales:
 
@@ -525,3 +534,118 @@ def descargar_documentos_pagos(pagos):
     response['Content-Disposition'] = ('attachment; filename=pagos.zip')
 
     return response
+
+
+def anotar_estado_documental_pagos(pagos):
+    #Se importan los modelos necesarios dentro de la función para evitar problemas de importación circular.
+    from .models import Facturas
+
+    vales_gasto_aprobados = ValeRosa.objects.filter(
+        gasto_id=OuterRef('gasto_id'),
+        esta_aprobado=True,
+    )
+
+    vales_viatico_aprobados = ValeRosa.objects.filter(
+        viatico_id=OuterRef('viatico_id'),
+        esta_aprobado=True,
+    )
+
+    facturas_oc = Facturas.objects.filter(
+        oc=OuterRef('oc'),
+        hecho=True
+    )
+
+    facturas_gasto = Factura.objects.filter(
+        solicitud_gasto=OuterRef('gasto'),
+        hecho=True
+    )
+
+    facturas_viatico = Viaticos_Factura.objects.filter(
+        solicitud_viatico=OuterRef('viatico'),
+        hecho=True
+    )
+
+    return (
+        pagos.annotate(
+            tiene_facturas_oc=Exists(facturas_oc),
+            pendientes_oc=Exists(
+                facturas_oc.exclude(autorizada=True)
+            ),
+
+            tiene_facturas_gasto=Exists(facturas_gasto),
+            pendientes_gasto=Exists(
+                facturas_gasto.exclude(autorizada=True)
+            ),
+
+            tiene_facturas_viatico=Exists(facturas_viatico),
+            pendientes_viatico=Exists(
+                facturas_viatico.exclude(autorizada=True)
+            ),
+
+            tiene_vale_gasto_aprobado=Exists(
+                vales_gasto_aprobados
+            ),
+
+            tiene_vale_viatico_aprobado=Exists(
+                vales_viatico_aprobados
+            ),
+        )
+        .annotate(
+            estado_facturas=Case(
+
+                # OC
+                When(
+                    oc__isnull=False,
+                    tiene_facturas_oc=False,
+                    then=Value('sin_facturas')
+                ),
+                When(
+                    oc__isnull=False,
+                    pendientes_oc=False,
+                    then=Value('todas_autorizadas')
+                ),
+
+                # Gasto
+                When(
+                    gasto__isnull=False,
+                    tiene_facturas_gasto=False,
+                    then=Value('sin_facturas')
+                ),
+                When(
+                    gasto__isnull=False,
+                    pendientes_gasto=False,
+                    then=Value('todas_autorizadas')
+                ),
+
+                # Viático
+                When(
+                    viatico__isnull=False,
+                    tiene_facturas_viatico=False,
+                    then=Value('sin_facturas')
+                ),
+                When(
+                    viatico__isnull=False,
+                    pendientes_viatico=False,
+                    then=Value('todas_autorizadas')
+                ),
+
+                default=Value('pendientes'),
+                output_field=CharField()
+            ),
+
+            tiene_documentos_para_envio=Case(
+                When(
+                    gasto__isnull=False,
+                    tiene_vale_gasto_aprobado=True,
+                    then=Value(True),
+                ),
+                When(
+                    viatico__isnull=False,
+                    tiene_vale_viatico_aprobado=True,
+                    then=Value(True),
+                ),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
+        )
+    )
