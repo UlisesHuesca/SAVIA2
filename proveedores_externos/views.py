@@ -2491,23 +2491,23 @@ def cuestionario_debida_diligencia(request, proveedor_id):
         responsable_form = ResponsableInteraccionForm()
         direccion_form = MiembroAltaDireccionForm() 
 
-        try:
-            documento_csf = DocumentosProveedor.objects.get(
-                proveedor_id=proveedor_id,
-                tipo_documento="csf",
-                activo=True,
-                obsoleto=False,
-                validada=True
-            ) 
-        except DocumentosProveedor.DoesNotExist:
-            documento_csf = None
-
+        
+        documento_csf = DocumentosProveedor.objects.filter(
+            proveedor_id=proveedor_id,
+            tipo_documento="csf",
+            activo=True,
+            obsoleto=False,
+            validada=True
+        ).order_by('-fecha_subida','-id').first()
         if documento_csf == None:
             print("No se ha subido el documento CSF.")
             tipo = None
         else:  
             tipo = extraer_tipo_contribuyente(documento_csf.archivo.path)
             print(f"El contribuyente es: {tipo}")
+
+
+       
         
         error_messages = []
 
