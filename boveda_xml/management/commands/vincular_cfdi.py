@@ -511,12 +511,14 @@ class Command(BaseCommand):
                 with cfdi.archivo_xml.open("rb") as src:
                     nombre = os.path.basename(cfdi.archivo_xml.name)
                     comp.complemento_xml.save(nombre, ContentFile(src.read()), save=False)
-                comp.facturas.set(facturas_qs)
-
-                cfdi.factura_pago = comp
-                self._marcar_vinculado(cfdi, update_extra=['factura_pago'])
-                self.resultados["complementos_creados"] += 1
-                self._log(f"UUID={cfdi.uuid} → complemento #{comp.pk} creado")
+                
+                comp.save(update_fields=["complemento_xml"])
+            
+            comp.facturas.set(facturas_qs)
+            cfdi.factura_pago = comp
+            self._marcar_vinculado(cfdi, update_extra=['factura_pago'])
+            self.resultados["complementos_creados"] += 1
+            self._log(f"UUID={cfdi.uuid} → complemento #{comp.pk} creado")
 
 
     def _resolver_facturas(self, doctos):
@@ -527,7 +529,7 @@ class Command(BaseCommand):
         for fid in (Facturas.objects.filter(uuid__in=doctos).values_list("pk", flat=True)):
             facturas_ids.add(fid)
 
-        for fid in (CFDI.objects.filter(tipo_comprobante="I", uuid__in=doctos, factura_compra__isnull=False)):
+        for fid in (CFDI.objects.filter(tipo_comprobante="I", uuid__in=doctos, factura_compra__isnull=False).values_list("factura_compra_id", flat=True)):
             if fid:
                 facturas_ids.add(fid)
         return facturas_ids
