@@ -142,7 +142,7 @@
                                 </div>
                             </div>
 
-                            <div class="col-12 col-md-2">
+                            <!--<div class="col-12 col-md-2">
                                 <div class="form-check form-switch" id="referencia">
                                     <input class="form-check-input" type="checkbox" role="switch"
                                            id="SwitchReferencia">
@@ -160,7 +160,7 @@
                                         <label for="{{ form.referencia.id_for_label }}">Folio</label>
                                     </div>
                                 </div>
-                            </div>
+                            </div>-->
                         </div>
                     </div>
 
@@ -198,7 +198,7 @@
                         <th>Cantidad</th>
                         <th>Unidad</th>
                         {% endif %}
-                        <th>Referencia</th>
+                        <!--<th>Referencia</th>-->
                         <th>Eliminar</th>
                     </tr>
                 </thead>
@@ -211,7 +211,7 @@
                         {% if usuario.distritos.nombre == "BRASIL" %}
                         <td>{{ producto.articulo_comprado.marca }}</td>
                         {% endif %}
-                        <td>{{ producto.referencia|default_if_none:"—" }}</td>
+                        <!--<td>{{ producto.referencia|default_if_none:"—" }}</td>-->
                         <td>
                             <button type="button" class="sv-btn sv-btn-danger sv-btn-icon"
                                     data-cantidad="{{ producto.cantidad }}"
@@ -386,8 +386,8 @@ window.addEventListener('beforeunload', function () {
 
 const productSelect = document.getElementById('producto');
 const quantityInput = document.getElementById('id_cantidad');
-const referenceSwitch = document.getElementById('SwitchReferencia');
-const referenceContainer = document.getElementById('referencialbl');
+//const referenceSwitch = document.getElementById('SwitchReferencia');
+//const referenceContainer = document.getElementById('referencialbl');
 const referenceInput = document.getElementById('id_referencia');
 const requestedLabel = document.getElementById('solicitado');
 const addButton = document.getElementById('update-entrada');
@@ -570,7 +570,7 @@ productSelect.addEventListener('change', function () {
     updateAddButton();
 });
 
-quantityInput.addEventListener('input', function () {
+/*quantityInput.addEventListener('input', function () {
     if (referenceSwitch.checked && Number(quantityInput.value) > 1) {
         Swal.fire({
             title: 'Error',
@@ -595,7 +595,7 @@ referenceSwitch.addEventListener('change', function () {
 
     updateAddButton();
 });
-
+*/
 addButton.addEventListener('click', function () {
     const entryId = document.getElementById('entrada').dataset.entradaId;
     const option = selectedProduct();

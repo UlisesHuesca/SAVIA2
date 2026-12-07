@@ -1045,49 +1045,50 @@ def inventario(request):
     GROUP BY
         dashboard_inventario.id; """
 
-    sql_entradas = """SELECT 
-    dashboard_inventario.id AS id,
-        SUM(entradas_entradaarticulo.cantidad_por_surtir) AS total_entradas_por_surtir
-    FROM
-        dashboard_inventario
-    JOIN
-        dashboard_product ON dashboard_inventario.producto_id = dashboard_product.id
-    JOIN
-        dashboard_articulosordenados ON dashboard_inventario.id = dashboard_articulosordenados.producto_id
-    JOIN
-        dashboard_articulosparasurtir ON dashboard_articulosordenados.id = dashboard_articulosparasurtir.articulos_id
-    JOIN
-        requisiciones_articulosrequisitados ON dashboard_articulosparasurtir.id = requisiciones_articulosrequisitados.producto_id
-    JOIN
-        compras_articulocomprado ON requisiciones_articulosrequisitados.id = compras_articulocomprado.producto_id
-    JOIN
-        entradas_entradaarticulo ON compras_articulocomprado.id = entradas_entradaarticulo.articulo_comprado_id
-    WHERE 
-        dashboard_inventario.complete = TRUE AND
-        dashboard_product.servicio = FALSE AND
-        dashboard_product.gasto = FALSE
-    GROUP BY
-        dashboard_inventario.id;
-    """
+    #sql_entradas = """SELECT 
+    #dashboard_inventario.id AS id,
+    #    SUM(entradas_entradaarticulo.cantidad_por_surtir) AS total_entradas_por_surtir
+    #FROM
+    #    dashboard_inventario
+    #JOIN
+    #    dashboard_product ON dashboard_inventario.producto_id = dashboard_product.id
+    #JOIN
+    #    dashboard_articulosordenados ON dashboard_inventario.id = dashboard_articulosordenados.producto_id
+    #JOIN
+    #    dashboard_articulosparasurtir ON dashboard_articulosordenados.id = dashboard_articulosparasurtir.articulos_id
+    #JOIN
+    #    requisiciones_articulosrequisitados ON dashboard_articulosparasurtir.id = requisiciones_articulosrequisitados.producto_id
+    #JOIN
+    #    compras_articulocomprado ON requisiciones_articulosrequisitados.id = compras_articulocomprado.producto_id
+    #JOIN
+    #    entradas_entradaarticulo ON compras_articulocomprado.id = entradas_entradaarticulo.articulo_comprado_id
+    #WHERE 
+    #    dashboard_inventario.complete = TRUE AND
+    #    dashboard_product.servicio = FALSE AND
+    #    dashboard_product.gasto = FALSE
+    #GROUP BY
+    #    dashboard_inventario.id;
+    #"""
 
     resultados_sql_apartadas = Inventario.objects.raw(sql_apartadas)
-    resultados_sql_entradas = Inventario.objects.raw(sql_entradas)
+    #resultados_sql_entradas = Inventario.objects.raw(sql_entradas)
     dict_resultados = {r.id: r.total_cantidad_por_surtir for r in resultados_sql_apartadas}
-    dict_entradas = {r.id: r.total_entradas_por_surtir for r in resultados_sql_entradas}
+    #dict_entradas = {r.id: r.total_entradas_por_surtir for r in resultados_sql_entradas}
 
     #perfil = Profile.objects.get(staff__staff__id=request.user.id)
     inventario = Inventario.objects.all()
-    conteo = inventario.count()
+    
 
 
     existencia = Inventario.objects.filter(
         complete=True,
         producto__servicio = False, 
         producto__gasto = False,
+        #producto__activo = False,
         distrito = perfil.distritos
         ).order_by('producto__codigo')
 
-    
+    conteo = existencia.count()
     
     if perfil.tipo.nombre == 'Admin' or perfil.tipo.nombre == 'SuperAdm':
         perfil_flag = True
@@ -1134,7 +1135,7 @@ def inventario(request):
 
     if request.method =='POST' and 'btnExcel' in request.POST:
         #return convert_excel_inventario(existencia, valor_inv, dict_entradas, dict_resultados)
-        return convert_excel_inventario_xlsxwriter(existencia, valor_inv, dict_entradas, dict_resultados)
+        return convert_excel_inventario_xlsxwriter(existencia, valor_inv, dict_resultados)
 
     context = {
         'conteo':conteo,
@@ -2833,7 +2834,7 @@ def convert_excel_solicitud_matriz(ordenes, usuario):
     return(response)
 
 
-def convert_excel_inventario_xlsxwriter(existencia, valor_inventario, dict_entradas, dict_resultados):
+def convert_excel_inventario_xlsxwriter(existencia, valor_inventario, dict_resultados):
     output = BytesIO()
     workbook = xlsxwriter.Workbook(output, {'in_memory': True})
     worksheet = workbook.add_worksheet('Inventario')
