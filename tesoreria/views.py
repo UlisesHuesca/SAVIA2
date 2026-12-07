@@ -1930,6 +1930,8 @@ def matriz_pagos(request):
             pago_ids = request.POST.getlist('pago_ids')
             print("Pagos seleccionados para imprimir:", pago_ids)  # Debug: Verificar los IDs recibidos
             pagos = Pago.objects.filter(id__in=pago_ids)
+            facturas_validadas = 0  # Inicializar contador
+
            
             for pago in pagos:
                 facturas = []

@@ -1084,7 +1084,7 @@ def inventario(request):
         complete=True,
         producto__servicio = False, 
         producto__gasto = False,
-        #producto__activo = False,
+        producto__activo = False,
         distrito = perfil.distritos
         ).order_by('producto__codigo')
 
