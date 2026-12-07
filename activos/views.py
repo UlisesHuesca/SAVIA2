@@ -518,7 +518,7 @@ def add_activo(request):
                 #if inventario.cantidad < 1:
                 #    form.add_error('activo','El producto ya no tiene existencia disponible.',)
                 #else:
-                estatus_alta = (Estatus_Activo.objects.get(nombre ="ALTA"))
+                estatus_alta = (Estatus_Activo.objects.get(nombre ="EN OPERACION"))
                 activo = form.save(commit=False)
                 activo.creado_por = perfil
                 activo.modified_por = perfil
