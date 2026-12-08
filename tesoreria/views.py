@@ -28,6 +28,7 @@ from compras.views import dof, attach_oc_pdf, attach_antisoborno_pdf, attach_cod
 from compras.utils import obtener_correcciones_oc, CAMPOS_COMERCIALES_OC
 from dashboard.models import Subproyecto, Producto_Calidad
 from utils.email_theme import obtener_tema_correo
+from .liquidacion import evaluar_liquidacion_pago
 from .models import Pago, Cuenta, Facturas, Comprobante_saldo_favor, Saldo_Cuenta, Tipo_Pago, Complemento_Pago, EstadoCuenta, AjusteProveedor, AplicacionCredito
 from gastos.models import Solicitud_Gasto, Articulo_Gasto, Factura, ValeRosa
 from gastos.views import render_pdf_gasto, crear_pdf_cfdi_gasto, generar_pdf_vale_rosa, crear_pdf_cfdi_buffer as cfdi_buffer
@@ -832,34 +833,32 @@ def compras_pagos(request, pk):
                         #Estoy aca
                         sub.gastado = sub.gastado + monto_actual * pago.tipo_de_cambio
                         monto_actual = monto_actual/pago.tipo_de_cambio #Lo convierto a dolares
-                        suma_pago = suma_pago_usd
                     
                     if pago.cuenta.moneda.nombre == "DOLARES":
                         tipo_de_cambio = decimal.Decimal(dof())
                         sub.gastado = sub.gastado + monto_actual * tipo_de_cambio
                     #actualizar la cuenta de la que se paga
                 
-                print('monto_actual:',monto_actual)
-                monto_total_pagado= monto_actual + suma_pago
-                print('monto_total_pagado:',monto_total_pagado)
-                
-                compra.monto_pagado = monto_total_pagado
-                costo_oc = compra.costo_plus_adicionales 
-                monto_parcial = compra.parcial
-                
-                print('costo_oc:',costo_oc)
-                print('monto_total_pagado',monto_total_pagado,)
-                print('monto_parcial:', monto_parcial)
-                print(monto_total_pagado - monto_parcial)
-                TOLERANCIA = Decimal(0.2)
+                # La OC y la nota de crédito deben compararse en la misma moneda.
+                pagos_previos = suma_pago_usd if compra.moneda.nombre == "DOLARES" else suma_pago
+                total_bancario = pagos_previos + monto_actual
+                tolerancia = Decimal("0.20")
+                admite_pago, oc_liquidada = evaluar_liquidacion_pago(
+                    compra.costo_plus_adicionales,
+                    total_bancario,
+                    monto_creditos_aplicados,
+                    tolerancia,
+                )
+
                 if monto_actual <= 0:
-                    messages.error(request,f'El pago {monto_actual} debe ser mayor a 0')
-                #monto_total_pagado
-                elif (monto_total_pagado <= abs(costo_oc + TOLERANCIA)) or (monto_total_pagado <= abs(monto_parcial + TOLERANCIA)):
-                    print('dentro',monto_total_pagado - monto_parcial)
-                    if abs(monto_actual - monto_parcial) <= TOLERANCIA:
+                    messages.error(request, f'El pago {monto_actual} debe ser mayor a 0')
+                    return redirect(redirect_url)
+                elif admite_pago:
+                    # El crédito liquida la OC, pero no representa dinero transferido.
+                    compra.monto_pagado = total_bancario
+                    if abs(monto_actual - compra.parcial) <= tolerancia:
                         compra.para_pago = False
-                    if abs(monto_total_pagado - costo_oc) <= TOLERANCIA:
+                    if oc_liquidada:
                         compra.pagada = True
                     archivo_oc = attach_oc_pdf(request, compra.id)
                     pdf_antisoborno = attach_antisoborno_pdf(request)
@@ -1011,7 +1010,10 @@ def compras_pagos(request, pk):
                         )
                   
                 else:
-                    messages.error(request,f'El monto total pagado es mayor que el costo de la compra o que el monto parcial {monto_actual} - {suma_pago} - {monto_total_pagado} - {monto_parcial} - {costo_oc}')
+                    messages.error(
+                        request,
+                        'El pago supera el saldo pendiente de la OC, considerando los créditos aplicados.',
+                    )
                     return redirect(redirect_url)
                 pago.save()
                 compra.save()

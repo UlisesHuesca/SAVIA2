@@ -22,6 +22,7 @@ temp_qr.png
 
 # Archivos compilados
 **/migrations/_pycache_/
+/SAVIA_liquidacion_creditos.patch
 
 # ==========================================
 # SAVIA - Auditorías locales de seguridad
