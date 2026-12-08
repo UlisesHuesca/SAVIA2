@@ -255,7 +255,7 @@ const productSelect = document.getElementById('producto');
 const quantityInput = document.getElementById('id_cantidad');
 //const referenceSwitch = document.getElementById('SwitchReferencia');
 //const referenceContainer = document.getElementById('referencialbl');
-const referenceInput = document.getElementById('id_referencia');
+//const referenceInput = document.getElementById('id_referencia');
 const requestedLabel = document.getElementById('solicitado');
 const addButton = document.getElementById('update-entrada');
 const createForm = document.getElementById('myForm2');
@@ -355,7 +355,7 @@ addButton.addEventListener('click', function () {
     const option = selectedProduct();
     const requested = Number(option?.dataset.cantidad || 0);
     const quantity = Number(quantityInput.value || 0);
-    const reference = referenceInput.value;
+    //const reference = referenceInput.value;
 
     if (!option?.value) {
         Swal.fire({
@@ -378,11 +378,11 @@ addButton.addEventListener('click', function () {
     } else {
         addButton.disabled = true;
         showLoading();
-        ActualizarArticulos(option.dataset.target, quantity, 'add', entryId, reference);
+        ActualizarArticulos(option.dataset.target, quantity, 'add', entryId);
     }
 });
 
-function ActualizarArticulos(producto, cantidad_ingresada, action, entrada_id, referencia) {
+function ActualizarArticulos(producto, cantidad_ingresada, action, entrada_id) {
     const csrfToken = document.querySelector('#myForm input[name="csrfmiddlewaretoken"]').value;
 
     fetch('/entradas/update_entrada/', {
@@ -396,7 +396,7 @@ function ActualizarArticulos(producto, cantidad_ingresada, action, entrada_id, r
             cantidad_ingresada: cantidad_ingresada,
             action: action,
             entrada_id: entrada_id,
-            referencia: String(referencia || '')
+            //referencia: String(referencia || '')
         })
     })
     .then(function (response) {

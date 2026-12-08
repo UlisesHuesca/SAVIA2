@@ -969,7 +969,7 @@ def update_entrada(request):
     action = data["action"]
     producto_id = int(data["producto"])
     pk = int(data["entrada_id"])
-    referencia = data["referencia"]
+    #referencia = data["referencia"]
 
     producto_comprado = ArticuloComprado.objects.get(id = producto_id)
     print('producto comprado:',producto_comprado)
@@ -1011,7 +1011,7 @@ def update_entrada(request):
       
         entrada_item.cantidad = cantidad
         entrada_item.cantidad_por_surtir = cantidad
-        entrada_item.referencia = referencia
+        #entrada_item.referencia = referencia
         
         total_entradas_pendientes = pendientes_surtir + entrada_item.cantidad
         total_entradas = suma_cantidad + entrada_item.cantidad
@@ -1024,7 +1024,7 @@ def update_entrada(request):
             messages.error(request,f'La cantidad de entradas {total_entradas} es mayor que la cantidad comprada {producto_comprado.cantidad}')
         else:
             print('cantidad pendiente:',producto_comprado.cantidad_pendiente)
-            entrada_item.save(update_fields=['cantidad','cantidad_por_surtir','referencia'])
+            entrada_item.save(update_fields=['cantidad','cantidad_por_surtir'])
             #print(total_entradas)
             producto_comprado.cantidad_pendiente = producto_comprado.cantidad - total_entradas
             print('cantidad pendiente2:',producto_comprado.cantidad_pendiente)
