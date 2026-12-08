@@ -323,15 +323,15 @@ productSelect.addEventListener('change', function () {
     updateAddButton();
 });
 
-/*quantityInput.addEventListener('input', function () {
-    if (referenceSwitch.checked && Number(quantityInput.value) > 1) {
+quantityInput.addEventListener('input', function () {
+    /*if (referenceSwitch.checked && Number(quantityInput.value) > 1) {
         Swal.fire({
             title: 'Error',
             text: 'Cuando tienes seleccionada la referencia la cantidad no puede ser mayor a 1',
             icon: 'error'
         });
         quantityInput.value = 1;
-    }
+    }*/
 
     updateAddButton();
 });
