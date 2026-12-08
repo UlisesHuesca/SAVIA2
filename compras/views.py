@@ -4191,10 +4191,7 @@ def autorizar_oc2(request, pk):
                 es_savia_negro,
             )
 
-            autorizador_segunda = (
-                compra.oc_autorizada_por2
-                or usuario
-            )
+            autorizador_segunda = (compra.oc_autorizada_por2 or usuario)
 
             nombre_autorizador = (
                 f"{autorizador_segunda.staff.staff.first_name} "

@@ -12,7 +12,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib import messages
 from django.core.mail import EmailMessage
 from django.conf import settings
-from django.urls import reverse
+from django.urls import reverse, NoReverseMatch
 from django.core.mail import EmailMessage, BadHeaderError
 import traceback
 
@@ -2561,6 +2561,10 @@ def matriz_facturas_gasto(request, pk):
     pagos = Pago.objects.filter(gasto = gasto)
     form =  Facturas_Gastos_Form(instance=gasto)
     next_url = request.GET.get('next','mis-gastos')
+    try:
+        next_url = reverse(next_url)
+    except NoReverseMatch:
+        pass
 
     evidencias = (gasto.evidencias.filter(hecho=True, categoria__nombre="Soporte Administrativo").select_related('categoria', 'subido_por').order_by('-uploaded', '-id'))
 

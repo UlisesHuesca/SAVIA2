@@ -962,7 +962,8 @@ button.sv-navbar-icon-link {
                                 {% endif %}    
                                 </a>
                             </div>
-                            {% if usuario.tipo.superintendente or usuario.tipo.subdirector %}
+
+                            {% if usuario.tipo.superintendente or usuario.tipo.subdirector and not usuario.distritos.nombre == "BOCA DEL RIO" %}
                                 <div>
                             {% else %}
                                 <div class="d-none">
@@ -973,7 +974,7 @@ button.sv-navbar-icon-link {
                                     {% endif %}
                                 </a>
                                 </div>
-                            {% if usuario.tipo.superintendente == False %}
+                            {% if usuario.tipo.superintendente == False or usuario.distritos.nombre == "BOCA DEL RIO" %}
                                 <div class="d-none">
                             {% else %}
                                 <div>
@@ -986,7 +987,7 @@ button.sv-navbar-icon-link {
                                 </a>
                                 </div>
 
-                            {% if usuario.tipo.oc_gerencia == False or usuario.tipo.oc_gerencia == True and usuario.distritos.nombre == "BRASIL" %}
+                            {% if usuario.tipo.oc_gerencia == False or usuario.tipo.oc_gerencia == True and usuario.distritos.nombre == "BRASIL" or usuario.distritos.nombre == "BOCA DEL RIO" %}
                                 <div class="d-none">
                             {% else %}
                                 <div>
@@ -999,7 +1000,7 @@ button.sv-navbar-icon-link {
                                 {% endif %}
                                 </a>
                             </div>
-                            {% if usuario.tipo.oc_gerencia %}
+                            {% if usuario.tipo.oc_gerencia and not usuario.distritos.nombre == "BOCA DEL RIO" %}
                             <div>
                             {% else %}
                             <div class="d-none">
@@ -1010,7 +1011,7 @@ button.sv-navbar-icon-link {
                                 {% endif %}
                                 </a>
                             </div>
-                            {% if usuario.tipo.superintendente == False %}
+                            {% if usuario.tipo.superintendente == False or usuario.distritos.nombre == "BOCA DEL RIO" %}
                                 <div class="d-none">
                             {% else %}
                                 <div>
@@ -1023,21 +1024,23 @@ button.sv-navbar-icon-link {
                                 {% endif %}
                                 </a>
                                 </div>
-                            {% if usuario.tipo.oc_gerencia or usuario.tipo.subdirector %}
-                            <div>
-                                <a class="dropdown-item" href="{% url 'viaticos-pendientes-autorizar2' %}">Autorización Viáticos
-                                    {% if conteo_viaticos_gerencia > 0 %}
-                                        <span class="badge bg-danger">({{conteo_viaticos_gerencia}})</span>
-                                    {% endif %}
-                                </a>
-                            </div>  
-                            <div>
-                                <a class="dropdown-item" href="{% url 'vales-rosa-pendientes-autorizar' %}">Autorización Vales Rosa
-                                      {% if conteo_vales > 0 %}
-                                       <span class="badge bg-danger">({{conteo_vales}})</span>
+                            {% if usuario.tipo.oc_gerencia or usuario.tipo.subdirector  %}
+                                 {% if usuario.distritos.nombre != "BOCA DEL RIO" %}
+                                <div>
+                                    <a class="dropdown-item" href="{% url 'viaticos-pendientes-autorizar2' %}">Autorización Viáticos
+                                        {% if conteo_viaticos_gerencia > 0 %}
+                                            <span class="badge bg-danger">({{conteo_viaticos_gerencia}})</span>
                                         {% endif %}
-                                </a>
-                            </div>
+                                    </a>
+                                </div>  
+                                <div>
+                                    <a class="dropdown-item" href="{% url 'vales-rosa-pendientes-autorizar' %}">Autorización Vales Rosa
+                                        {% if conteo_vales > 0 %}
+                                        <span class="badge bg-danger">({{conteo_vales}})</span>
+                                            {% endif %}
+                                    </a>
+                                </div>
+                                {% endif %}
                             {% endif %}
                              
                             {% if usuario.tipo.nombre == "Gerente_compras" or usuario.tipo.nombre == "Admin" %}

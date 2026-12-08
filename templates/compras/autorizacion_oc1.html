@@ -3,8 +3,10 @@
 {% load tt_extras %}
 
 {% block title %}
-    {% if usuario.tipo.subdirector %}
+    {% if usuario.tipo.subdirector  and not usuario.distritos.nombre == "BOCA DEL RIO" %}
         Autorización Subdirección
+    {% elif usuario.distritos.nombre == "BOCA DEL RIO" %}
+        Autorización OC
     {% elif usuario.distritos.nombre == "BRASIL" %}
         Autorización Gerencia
     {% else %}
@@ -18,8 +20,10 @@
         <div>
             <h1 class="sv-page-title">
                 <span class="sv-page-title-icon"><i class="fa-solid fa-file-circle-check"></i></span>
-                {% if usuario.tipo.subdirector %}
+                 {% if usuario.tipo.subdirector  and not usuario.distritos.nombre == "BOCA DEL RIO" %}
                     Autorización Subdirección
+                {% elif usuario.distritos.nombre == "BOCA DEL RIO" %}
+                    Autorización OC
                 {% elif usuario.distritos.nombre == "BRASIL" %}
                     Autorización Gerencia
                 {% else %}

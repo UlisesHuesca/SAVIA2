@@ -780,9 +780,9 @@ def compras_pagos(request, pk):
     ).order_by('id')
 
     creditos_disponibles = [
-    credito for credito in creditos
-    if credito.saldo_disponible > 0
-]
+        credito for credito in creditos
+        if credito.saldo_disponible > 0
+    ]
 
     total_creditos_disponibles = sum(
         credito.saldo_disponible

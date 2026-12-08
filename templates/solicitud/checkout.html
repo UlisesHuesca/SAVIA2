@@ -791,6 +791,9 @@ $(document).ready(function() {
     }
     else if (usuarioDistrito === 'BRASIL') {
         placeholderText = 'Gerente';
+    } 
+    else if (usuarioDistrito === 'BOCA DEL RIO') {
+        placeholderText = 'Encargado';
     }
 
     // Detectar si el producto especial ya está cargado en la tabla
@@ -824,9 +827,9 @@ $(document).ready(function() {
         
           // ✅ Si se encuentra el producto y no se ha definido aún el superintendente, seleccionar automáticamente a Margarita
       // ✅ Si se detecta el producto, filtrar para dejar solo a Margarita
-        if (productoDetectado) {
+        /*if (productoDetectado) {
           
-            var margarita = datosSuperintendentes.find(function (item) {
+           var margarita = datosSuperintendentes.find(function (item) {
                 return item.id === idMargarita || item.text.trim() === "Margarita Ruiz Cruz";
                 });
 
@@ -838,7 +841,7 @@ $(document).ready(function() {
                 datos.superintendente_text = margarita.text;
                 localStorage.setItem("id_solicitud_" + orden_id, JSON.stringify(datos));
             }
-        }
+        } */
 
         if (datos.superintendente){
             var option = new Option(datos.superintendente_text, datos.superintendente, true, true);
