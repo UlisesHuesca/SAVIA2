@@ -1103,7 +1103,7 @@ def update_entrada(request):
                 producto_surtir.cantidad_requisitar = producto_surtir.cantidad_requisitar + entrada_item.cantidad
                 producto_inv.cantidad = producto_inv.cantidad - entrada_item.cantidad
                 producto_surtir.requisitar = True
-                producto_surtir.save(update_fields=['cantidad','cantidad_requisitar','requisitar'])
+                producto_surtir.save(update_fields=['cantidad','cantidad_requisitar'])
                 #if producto_surtir.cantidad > entrada_item.cantidad:
                 #    producto_surtir.cantidad = producto_surtir.cantidad - entrada_item.cantidad
                 #if producto_surtir.cantidad <= entrada_item.cantidad:
