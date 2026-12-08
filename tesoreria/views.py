@@ -6979,7 +6979,7 @@ def cfdi_compras(request, pk):
          Paragraph(str(data['metodo_pago']), cell_style)],
     ]
 
-    detalles_tbl = Table(otros_detalles, colWidths=[5.0 * cm, 5.0 * cm, 4.5 * cm, 4.5 * cm])
+    detalles_tbl = Table(otros_detalles, colWidths=[5.0 * cm, 5.5 * cm, 4.5 * cm, 4.0 * cm])
     detalles_tbl.setStyle(TableStyle([
         ('INNERGRID', (0, 0), (-1, -1), 0.25, colors.black),
         ('BOX', (0, 0), (-1, -1), 0.25, colors.black),
@@ -6988,44 +6988,38 @@ def cfdi_compras(request, pk):
         ('FONTSIZE', (0, 0), (-1, 0), 8),
     ]))
 
-    story.append(Spacer(1, 20))
-    qr_image = Image(qr_buf, width=2.5 * cm, height=2.5 * cm)
-    footer_tbl = Table(
-        [[detalles_tbl, "", qr_image]],
-        colWidths=[15 * cm, 1 * cm, 3 * cm]
-    )
-    footer_tbl.setStyle(TableStyle([
-        ('VALIGN', (0, 0), (-1, -1), 'BOTTOM'),
-        ('LEFTPADDING', (0, 0), (-1, -1), 0),
-        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
-    ]))
-    
-    # KeepTogether asegura que el folio fiscal y el QR no se separen
-    story.append(KeepTogether([footer_tbl]))
+    story.append(detalles_tbl)
     story.append(Spacer(1, 6))
 
     story.append(HRFlowable(width="100%", thickness=0.5, color=colors.black))
     story.append(Spacer(1, 3))
-    story.append(Paragraph(
-        "ESTE DOCUMENTO ES UNA REPRESENTACIÓN IMPRESA DE UN CFDI v4.0",
-        small_style
-    ))
-    story.append(Spacer(1, 3))
-    story.append(Paragraph(
-        f"<b>Sello Digital del CFDI: </b> {data['sello_cfd']}", small_style
-    ))
-    story.append(Spacer(1, 3))
-    story.append(Paragraph(
-        f"<b>Sello del SAT: </b> {data['sello_sat']}", small_style
-    ))
-    story.append(Spacer(1, 3))
-    story.append(Paragraph(
-        f"<b>No. serie CSD SAT: </b> {data['no_certificado']}", small_style
-    ))
-    story.append(Spacer(1, 3))
-    story.append(Paragraph(
-        f"<b>Cadena Original del complemento de certificación digital del SAT: </b> {data['cadena_original']}", small_style
-    ))
+
+    sellos_paragraphs = [
+        Paragraph("ESTE DOCUMENTO ES UNA REPRESENTACIÓN IMPRESA DE UN CFDI v4.0", small_style),
+        Spacer(1, 3),
+        Paragraph(f"<b>Sello Digital del CFDI: </b> {data['sello_cfd']}", small_style),
+        Spacer(1, 3),
+        Paragraph(f"<b>Sello del SAT: </b> {data['sello_sat']}", small_style),
+        Spacer(1, 3),
+        Paragraph(f"<b>No. serie CSD SAT: </b> {data['no_certificado']}", small_style),
+        Spacer(1, 3),
+        Paragraph(f"<b>Cadena Original del complemento de certificación digital del SAT: </b> {data['cadena_original']}", small_style),
+    ]
+
+    qr_image = Image(qr_buf, width=2.5 * cm, height=2.5 * cm)
+
+    sellos_tbl = Table(
+        [[sellos_paragraphs, qr_image]],
+        colWidths=[15.5 * cm, 3.5 * cm]
+    )
+    sellos_tbl.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'BOTTOM'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+    ]))
+
+    
+    story.append(KeepTogether([sellos_tbl]))
 
     doc = SimpleDocTemplate(
         buffer,
