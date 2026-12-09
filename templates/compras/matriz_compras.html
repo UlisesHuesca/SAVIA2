@@ -364,8 +364,10 @@
                         <td>
                             {% if compra.autorizado1 == False or compra.autorizado2 == False %}
                                 <span class="sv-badge sv-badge-danger">Cancelado</span>
-                            {% elif compra.autorizado2 %}
+                            {% elif compra.autorizado2 and not usuario.distritos.nombre == 'BOCA DEL RIO' %}
                                 <span class="sv-badge sv-badge-success">Gerencia</span>
+                            {% elif compra.autorizado1 and usuario.distritos.nombre == 'BOCA DEL RIO' %}
+                                <span class="sv-badge sv-badge-success">Autorizado</span>
                             {% elif compra.regresar_oc %}
                                 <span class="sv-badge sv-badge-neutral">OC devuelta</span>
                             {% elif compra.autorizado1 %}
