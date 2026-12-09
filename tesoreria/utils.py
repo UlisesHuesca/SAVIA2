@@ -401,11 +401,11 @@ def descargar_documentos_pagos(pagos):
                 for vale in gasto.vales_rosa.filter(esta_aprobado=True):
                     pdf_vale_buf = generar_pdf_vale_rosa(vale.id)
 
-                    nombre_archivo = f"VALE_ROSA_{vale.id}_GASTO_{gasto.folio}.pdf"
+                    nombre_archivo = f"VALE_{vale.color}_{vale.id}_GASTO_{gasto.folio}.pdf"
 
-                    zip_file.writestr(os.path.join(carpeta, "VALES_ROSA", nombre_archivo),pdf_vale_buf.getvalue())
+                    zip_file.writestr(os.path.join(carpeta, "VALES_", nombre_archivo),pdf_vale_buf.getvalue())
 
-                    zip_file.writestr(f"GENERAL_VALES_ROSA/{nombre_archivo}", pdf_vale_buf.getvalue())
+                    zip_file.writestr(f"GENERAL_VALES_/{nombre_archivo}", pdf_vale_buf.getvalue())
             
                 agregar_evidencias_zip(zip_file, gasto, carpeta)
             elif pago.oc:
