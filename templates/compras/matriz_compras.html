@@ -13,6 +13,9 @@
     #loadingIndicator wa-random-content:not(:defined) {
     visibility: hidden;
 }
+    .sv-card-overflow-visible { 
+        overflow: visible !important; 
+}
 </style>
 {% if messages %}
     {% for message in messages %}
@@ -182,7 +185,7 @@
         </div>
     </section>
 
-    <section class="sv-card">
+    <section class="sv-card sv-card-overflow-visible">
         <div class="sv-card-header">
             <div>
                 <span class="sv-card-kicker">Resultados</span>
@@ -192,6 +195,7 @@
                 <div class="dropdown">
                     <button type="button" class="sv-btn sv-btn-outline dropdown-toggle"
                             data-bs-toggle="dropdown" data-bs-auto-close="outside"
+                            data-bs-config='{"popperConfig":{"strategy":"fixed"}}'
                             aria-expanded="false">
                         <i class="fa-solid fa-table-columns"></i> Columnas
                     </button>

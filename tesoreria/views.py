@@ -38,6 +38,7 @@ from viaticos.views import generar_pdf_viatico
 from viaticos.models import Solicitud_Viatico, Viaticos_Factura, Concepto_Viatico
 from finanzas.models import Exhibit, Linea_Exhibit
 from requisiciones.views import get_image_base64
+from tesoreria.services.complemento_pdf import generar_pdf_complemento
 from .forms import (PagoForm, Facturas_Form, Facturas_Completas_Form, Saldo_Form, ComprobanteForm, CompraSaldo_Form, Cargo_Abono_Form, Cargo_Abono_Tipo_Form, 
                     Saldo_Inicial_Form, Transferencia_Form, UploadFileForm, UploadComplementoForm, Cargo_Abono_No_Documento_Form, EstadoCuentaForm, FacturaPDFForm,
                     DevolucionProveedorForm, SaldoFavorProveedorForm)
@@ -3548,7 +3549,7 @@ def complemento_nuevo(request, pk):
     #        print(next_url)
     #        complemento = get_object_or_404(Complemento_Pago, id=pk, facturas__oc__proveedor__nombre = usuario.proveedor)
     #    else:
-            #
+            # 
    #         complemento = get_object_or_404(Complemento_Pago, id=pk)
    #         next_url = request.GET.get('next','matriz-compras')
     #except Http404:
@@ -3732,6 +3733,7 @@ def complemento_nuevo(request, pk):
 
                             complemento_final.facturas.set(facturas_relacionadas)
                             complementos_registrados.append(uuid_complemento)
+                            generar_pdf_complemento(complemento_final)
 
 
                           
@@ -3748,6 +3750,13 @@ def complemento_nuevo(request, pk):
                         complementos_registrados.append(f"PDF: {archivo_pdf.name}")
                     else:
                         pdf_sin_complemento.append(archivo_pdf.name)  # 📌 Registrar PDFs sin complemento
+
+                if (complemento_final and complemento_final.complemento_xml and not complemento_final.complemento_pdf):
+                    if generar_pdf_complemento(complemento_final):
+                        complementos_registrados.append(
+                            f"PDF generado automaticamente: {complemento_final.uuid}"
+                        )
+
 
             # Generar mensajes para el usuario
             if complementos_registrados:
