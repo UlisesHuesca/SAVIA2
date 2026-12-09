@@ -126,6 +126,17 @@
                 </div>
 
                 <div class="sv-input-group input-group">
+                    <span class="input-group-text"><i class="fa-solid fa-screwdriver-wrench"></i></span>
+                    <div class="flex-grow-1 px-3 py-2 d-flex align-items-center">
+                        {{ myfilter.form.servicios_especializados }}
+                        <label class="form-check-label ms-2 mb-0"
+                            for="{{ myfilter.form.servicios_especializados.id_for_label }}">
+                            Servicios especializados
+                        </label>
+                    </div>
+                </div>
+
+                <div class="sv-input-group input-group">
                     <span class="input-group-text"><i class="fa-regular fa-calendar"></i></span>
                     <div class="form-floating form-floating-group flex-grow-1">
                         {% render_field myfilter.form.start_date type="date" class="form-control" %}

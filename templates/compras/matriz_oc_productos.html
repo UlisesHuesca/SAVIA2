@@ -90,6 +90,16 @@
                             </div>
                         </div>
                     </div>
+                    <div class="sv-input-group input-group">
+                        <span class="input-group-text"><i class="fa-solid fa-screwdriver-wrench"></i></span>
+                        <div class="flex-grow-1 px-3 py-2 d-flex align-items-center">
+                            {{ myfilter.form.servicios_especializados }}
+                            <label class="form-check-label ms-2 mb-0"
+                                for="{{ myfilter.form.servicios_especializados.id_for_label }}">
+                                Servicios especializados
+                            </label>
+                        </div>
+                    </div>
                     <div class="col-12 col-xl-2 d-flex justify-content-end align-items-stretch gap-2">
                         <a class="sv-btn sv-btn-outline flex-grow-1" href="{% url 'matriz-oc-productos' %}">
                             <i class="fa-solid fa-eraser"></i>
