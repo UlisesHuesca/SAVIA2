@@ -7,6 +7,11 @@
 
 {% block title %}Matriz Pagos{% endblock %}
 {% block content %}
+<style>
+    .sv-card-overflow-visible { 
+        overflow: visible !important; 
+}
+</style>
 <main class="sv-page sv-page-with-navbar" id="response-div">
     <header class="sv-page-header">
         <div>
@@ -189,7 +194,7 @@
         </div>
     </div>
 
-    <section class="sv-card">
+    <section class="sv-card sv-card-overflow-visible">
         <div class="sv-card-header">
             <div>
                 <h2 class="sv-card-title"><i class="fa-solid fa-table-list"></i> Pagos registrados</h2>

@@ -7,6 +7,11 @@
 {% block title %}{% if usuario_view %}Mis gastos{% else %}Matriz de gastos{% endif %}{% endblock %}
 {% block content %}
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<style>
+    .sv-card-overflow-visible { 
+        overflow: visible !important; 
+}
+</style>
 {% if messages %}
     {% for message in messages %}
     <script>
@@ -27,7 +32,7 @@
             </h1>
             <p class="sv-page-subtitle">
                 {% if usuario_view %}
-                    Consulta el seguimiento, documentos y pagos de tus solicitudes de gasto.
+                    Consulta el seguimiento, documentos y pagos de tus solicitudes de gasto. 
                 {% else %}
                     Consulta autorizaciones, comprobación y avance financiero de los gastos.
                 {% endif %}
@@ -112,7 +117,7 @@
             </form>
         </div>
     </section>
-    <section class="sv-card">
+    <section class="sv-card sv-card-overflow-visible">
         <div class="sv-card-header">
             <h2 class="sv-card-title">
                 <i class="fa-solid fa-list-check"></i>Gastos registrados
