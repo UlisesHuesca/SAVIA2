@@ -1,19 +1,21 @@
 # myapp/middleware.py
 
 from django.utils.deprecation import MiddlewareMixin
-import logging
-import uuid
-
-from django.http import HttpResponseNotFound
+from django.http import HttpResponseNotFound, Http404
 from django.template.loader import render_to_string
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied
 from django.shortcuts import redirect, render
-from .utils import obtener_empresa_por_host
-from user.models import Profile
-
 from django.db import IntegrityError
 from django.shortcuts import render
 from django.utils import timezone
+
+import logging
+import uuid
+
+
+from .utils import obtener_empresa_por_host
+from user.models import Profile
 from user.error_translator import traducir_error
 
 logger = logging.getLogger(__name__)
@@ -163,6 +165,10 @@ class SaviaErrorMiddleware:
         return self.get_response(request)
 
     def process_exception(self, request, exception):
+
+        if isinstance(exception, (Http404, PermissionDenied)):
+            return None
+
 
         error_id = f"SV-{uuid.uuid4().hex[:8].upper()}"
 

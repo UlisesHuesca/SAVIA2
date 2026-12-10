@@ -1611,7 +1611,7 @@ def no_conformidad(request, pk):
                 </html>
                 """
                 email = EmailMessage(
-                    f'Compra| No conformidad {no_conf.id} OC {no_conf.oc.get_folio}',
+                    f'Compra| No conformidad {no_conf.id} OC {no_conf.oc.folio}',
                     body=html_message,
                     from_email = 'savia@vordcab.com',
                     to =['ulises_huesc@hotmail.com' ,],#no_conf.oc.proveedor.email,no_conf.oc.creada_por.staff.staff.email,],

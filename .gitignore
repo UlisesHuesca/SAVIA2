@@ -23,7 +23,8 @@ temp_qr.png
 # Archivos compilados
 **/migrations/_pycache_/
 /SAVIA_liquidacion_creditos.patch
-
+# Testing local de notas de crédito
+/testing_creditos.py
 # ==========================================
 # SAVIA - Auditorías locales de seguridad
 # ==========================================

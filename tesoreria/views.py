@@ -817,7 +817,7 @@ def compras_pagos(request, pk):
             form = PagoForm(request.POST, request.FILES or None, instance = pago)
             if form.is_valid():
                 pago = form.save(commit = False)
-                pago.pagado_date = date.today()
+                pago.pagado_date =  timezone.now()
                 #pago.pagado_hora = datetime.now().time()
                 pago.hecho = True
                 #Traigo la cuenta que se capturo en el form
@@ -861,6 +861,7 @@ def compras_pagos(request, pk):
                         compra.para_pago = False
                     if oc_liquidada:
                         compra.pagada = True
+                        compra.para_pago = False  # NUEVA LÍNEA
                     archivo_oc = attach_oc_pdf(request, compra.id)
                     pdf_antisoborno = attach_antisoborno_pdf(request)
                     pdf_privacidad = attach_aviso_privacidad_pdf(request)
@@ -8215,6 +8216,15 @@ def aplicar_credito(request, pk, credito_id):
 
         return redirect('compras-pagos', pk=compra.id)
 
+    if monto_credito.as_tuple().exponent < -4:
+
+        messages.warning(
+            request,
+            'El monto no puede tener más de cuatro decimales.'
+        )
+
+        return redirect('compras-pagos', pk=compra.id)
+
     if monto_credito > credito.saldo_disponible:
 
         messages.warning(request, 'El monto supera el saldo disponible del crédito.')
@@ -8247,7 +8257,9 @@ def aplicar_credito(request, pk, credito_id):
     if monto_liquidado >= compra.costo_plus_adicionales:
 
         compra.pagada = True
-        compra.save(update_fields=['pagada'])
+        compra.para_pago = False
+
+        compra.save(update_fields=['pagada','para_pago'])
 
     messages.success(
         request,
