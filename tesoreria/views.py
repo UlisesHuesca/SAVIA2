@@ -755,8 +755,23 @@ def compras_pagos(request, pk):
         remanente = compra.costo_plus_adicionales - suma_pago
 
     # Descontar las notas de crédito aplicadas
+    creditos_aplicados = list(
+        compra.creditos_aplicados.select_related(
+                'ajuste',
+                'ajuste__oc',
+                'ajuste__nc',
+                'aplicado_por__staff__staff'
+            ).order_by('-aplicado_en')
+        )
 
-    monto_creditos_aplicados = compra.monto_creditos_aplicados
+    monto_creditos_aplicados = sum(
+        (
+            credito.monto
+            for credito in creditos_aplicados
+            if not credito.cancelado
+        ),
+        Decimal('0.00')
+    )
 
     remanente -= monto_creditos_aplicados
 
@@ -1012,10 +1027,7 @@ def compras_pagos(request, pk):
                         )
                   
                 else:
-                    messages.error(
-                        request,
-                        'El pago supera el saldo pendiente de la OC, considerando los créditos aplicados.',
-                    )
+                    messages.error(request,'El pago supera el saldo pendiente de la OC, considerando los créditos aplicados.',)
                     return redirect(redirect_url)
                 pago.save()
                 compra.save()
@@ -1051,6 +1063,7 @@ def compras_pagos(request, pk):
         'remanente':remanente,
         'creditos_disponibles': creditos_disponibles,
         'total_creditos_disponibles': total_creditos_disponibles,
+        'creditos_aplicados': creditos_aplicados,
         'monto_creditos_aplicados': monto_creditos_aplicados,
     }
 
@@ -8151,6 +8164,7 @@ def validar_saldo_favor_proveedor(request, pk):
     return render(request, 'tesoreria/validar_saldo_favor_proveedor.html', context)
 
 @perfil_seleccionado_required
+@tipo_usuario_requerido('tesoreria')
 @require_POST
 @transaction.atomic
 def aplicar_credito(request, pk, credito_id):

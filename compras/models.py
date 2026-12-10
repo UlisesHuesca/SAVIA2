@@ -478,9 +478,8 @@ class Compra(models.Model):
 
     @property
     def monto_creditos_aplicados(self):
-
         return self.creditos_aplicados.filter(
-            cancelado=False
+           cancelado=False
         ).aggregate(
             total=Sum('monto')
         )['total'] or decimal.Decimal('0.00')

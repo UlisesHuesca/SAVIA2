@@ -4,7 +4,7 @@ from .models import CodigoSATPermitido
 # Register your models here.
 class Solicitud_Gasto_Admin(admin.ModelAdmin):
     list_display = ('id','created_at','folio','staff','colaborador', 'superintendente','pagada','tipo')
-    raw_id_fields = ('staff','colaborador','superintendente','proveedor','autorizado_por2') 
+    raw_id_fields = ('staff','colaborador','superintendente','proveedor','autorizado_por2','manda_pago','persona_cierre','verificacion_facturas') 
     search_fields = ('folio','id','staff__staff__staff__first_name')
 
 class Conceptos_Entradas_Admin(admin.ModelAdmin):
