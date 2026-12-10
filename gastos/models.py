@@ -9,7 +9,7 @@ from viaticos.models import Solicitud_Viatico
 from solicitudes.models import Pozo
 import decimal
 import xml.etree.ElementTree as ET
-from django.db.models import Q
+from django.db.models import Q, Sum
 import os
 
 # Create your models here.
@@ -82,10 +82,16 @@ class Solicitud_Gasto(models.Model):
 
     @property
     def monto_pagado(self):
-        pagado = self.pagosg.filter(Q(tipo__id = 1)| Q(tipo__isnull=True))
-        pagado= pagado.filter(hecho=True, spei_devuelto = False)
-        total = sum([pago.monto for pago in pagado])
-        return total
+        total = self.pagosg.filter(
+            Q(tipo_id=1) | Q(tipo__isnull=True),
+            hecho=True,
+            spei_devuelto=False,
+            eliminado=False,
+        ).aggregate(
+            total=Sum('monto')
+        )['total']
+        
+        return total or Decimal('0.00')
     
     @property
     def monto_pagado_transferencia(self):
