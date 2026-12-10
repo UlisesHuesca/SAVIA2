@@ -5,6 +5,7 @@ from django_filters import CharFilter, DateFilter, ChoiceFilter, BooleanFilter
 from django.db.models import Q
 from datetime import timedelta, datetime
 from django.utils.timezone import now
+from django import forms
 import logging
 
 
@@ -49,10 +50,11 @@ class CompraFilter(django_filters.FilterSet):
     moneda = ChoiceFilter(choices = MONEDA_CHOICES, method='filter_by_moneda', label ='Moneda')
     distrito = ChoiceFilter(choices = DISTRITO_CHOICES, field_name='req__orden__distrito__nombre', label="Distrito")# Filtra por el nombre exacto)
     pagada = ChoiceFilter(choices=PAGADA_CHOICES, method='filter_by_pagada', label='Pagada') # Changed filter
-
+    servicios_especializados = django_filters.BooleanFilter(field_name='proveedor__servicios_especializados', label='Servicios especializados', method='filter_servicios_especializados', widget=forms.CheckboxInput(attrs={'class': 'form-check-input'}),required=False)
+    
     class Meta:
         model = Compra
-        fields = ['folio','proveedor','creada_por','req','solicitud','proyecto','subproyecto','start_date','end_date', 'costo_oc','atrasado','pago', 'moneda','pagada','distrito']
+        fields = ['folio','proveedor','creada_por','req','solicitud','proyecto','subproyecto','start_date','end_date', 'costo_oc','atrasado','pago', 'moneda','pagada','distrito', 'servicios_especializados']
 
     def filter_by_pago(self, queryset, name, value):
         # Asegúrate de que 'value' coincida con las opciones 'CREDITO' o 'CONTADO'
@@ -119,6 +121,11 @@ class CompraFilter(django_filters.FilterSet):
                
             return queryset.filter(id__in=compras_no_atrasadas)
 
+    def filter_servicios_especializados(self, queryset, name, value):
+        if value:
+            return queryset.filter(proveedor__servicios_especializados=True)
+        return queryset
+
 class ArticuloCompradoFilter(django_filters.FilterSet):
     producto = CharFilter(field_name='producto__producto__articulos__producto__producto__nombre', lookup_expr='icontains')
     producto_codigo = CharFilter(field_name='producto__producto__articulos__producto__producto__codigo', lookup_expr='exact')
@@ -126,10 +133,16 @@ class ArticuloCompradoFilter(django_filters.FilterSet):
     start_date = DateFilter(field_name = 'oc__created_at', lookup_expr='gte')
     end_date = DateFilter(field_name='oc__created_at',lookup_expr='lte')
     proveedor = CharFilter(field_name='oc__proveedor__nombre__razon_social', lookup_expr='icontains')
-
+    servicios_especializados = django_filters.BooleanFilter(field_name='oc__proveedor__servicios_especializados', label='Servicios especializados', method='filter_servicios_especializados', widget=forms.CheckboxInput(attrs={'class': 'form-check-input'}),required=False)
     class Meta:
         model = ArticuloComprado
-        fields = ['producto','oc', 'start_date','end_date','proveedor', 'producto_codigo']
+        fields = ['producto','oc', 'start_date','end_date','proveedor', 'producto_codigo', 'servicios_especializados']
+
+    def filter_servicios_especializados(self, queryset, name, value):
+        if value:
+            return queryset.filter(oc__proveedor__servicios_especializados=True)
+        return queryset
+    
 
 class ArticulosRequisitadosFilter(django_filters.FilterSet):
     producto = CharFilter(field_name='producto__articulos__producto__producto__nombre', lookup_expr='icontains')
