@@ -1,214 +1,579 @@
-{% extends 'partials/base_w_nav.html' %}
-{% load crispy_forms_tags %}
-{% load static %}
-{% load widget_tweaks %}
-<html>
-<head>
-{% block title %}Autorización OC{% endblock %}
-</head>
-<body>
-{% block content %}
-<!-- Esta es la zona donde se crean los mensajes exitantes con sweet alert -->
-<div>
-    <script src="//cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-        {% if messages %}
-            {% for message in messages %}
-                {% if message.tags == "error" %}
-                <script>
-                Swal.fire({
-                    "title":"Error",
-                    "text":"{{message}}",
-                    "icon":"error",
-                })
-                </script>
-                {% else %}
-                <script>
-                Swal.fire({
-                    "title":"Excelente",
-                    "text":"{{message}}",
-                    "icon":"success",
-                })
-                </script>
-                {% endif %}
-            {% endfor %}
-        {% endif %}
+{% load humanize %}
+
+<div class="modal-content">
+<div class="modal-header">
+    <div>
+        <h5 class="sv-card-title">
+            <i class="fa-solid fa-wallet"></i>
+            Ajuste administrativo
+        </h5>
+
+        <p class="sv-card-subtitle">
+            OC{{ compra.folio }} | {{ compra.proveedor }}
+        </p>
+    </div>
+
+    <button type="button"
+            class="btn-close"
+            data-bs-dismiss="modal"
+            aria-label="Cerrar">
+    </button>
 </div>
 
+<div class="modal-body sv-bg-light">
 
-<div class="modal-dialog modal-lg"  id="document" role="document">
-    <div class="modal-content">
-        <div class="modal-header">
-            <h5 class="modal-title" id="compra" value="{{compra.id}}" compra_pagos="{{compra_pagos}}">Compra: {{compra.folio}}</h5>
-            <button class="btn-close" type="button" data-bs-dismiss ="modal" aria-label="Close"></button>
+    <!-- ========================================= -->
+    <!-- 1. RESUMEN FINANCIERO                      -->
+    <!-- ========================================= -->
+
+    <div class="sv-summary-grid mb-3">
+
+        <!-- TOTAL OC -->
+
+        <div class="sv-summary-card">
+
+            <div class="sv-summary-icon">
+                <i class="fa-solid fa-file-invoice-dollar"></i>
+            </div>
+
+            <div>
+                <span class="sv-summary-label">
+                    Importe total OC
+                </span>
+
+                <strong class="sv-summary-value">
+                    ${{ total_oc|floatformat:2|intcomma }}
+                </strong>
+            </div>
+
         </div>
-        <form hx-post="{% url 'saldo-a-favor' compra.id %}" class="modal-content" hx-encoding='multipart/form-data'>
-        <div class="modal-body">
-                <table class='table table-dark table-striped'>
-                    <thead>
-                        <tr>
-                        <th scope="col">Proveedor:</th>
-                        <th scope="col">{{compra.proveedor.nombre.razon_social}}</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr>
-                            <th scope="col">RFC:</th>
-                            <th scope="col">{{compra.proveedor.nombre.rfc}}</th>
-                        </tr>
-                        {% if compra.deposito_comprador %}
-                         <tr>
-                            <th scope="col">Comentario:</th>
-                            <th scope="col">Esta depósito se realizará a la cuenta de {{compra.deposito_comprador.staff.first_name}} {{compra.deposito_comprador.staff.last_name}}</th>
-                        </tr>
-                        <tr>
-                            <th scope="col">Banco Colaborador:</th>
-                            <th scope="col">{{compra.deposito_comprador.banco.nombre}}</th>
-                        </tr>
-                        <tr>
-                            <th scope="col">Cuenta:</th>
-                            <th scope="col">{{compra.proveedor.cuenta}}</th>
-                        </tr>
-                        <tr>
-                            <th scope="col">Clabe:</th>
-                            <th scope="col">{{compra.proveedor.clabe}}</th>
-                        </tr>
-                        {% else %}
-                        <tr>
-                            <th scope="col">Banco:</th>
-                            <th scope="col">{{compra.proveedor.banco}}</th>
-                        </tr>
-                        <tr>
-                            <th scope="col">Cuenta:</th>
-                            <th scope="col">{{compra.proveedor.cuenta}}</th>
-                        </tr>
-                        <tr>
-                            <th scope="col">Clabe:</th>
-                            <th scope="col">{{compra.proveedor.clabe}}</th>
-                        </tr>
-                        {% if compra.referencia %}
-                        <tr>
-                            <th scope="col">Referencia</th>
-                            <th scope="col">{{compra.referencia}}</th>
-                        </tr>
-                        {% else %}
-                        <tr> </tr>
-                        {% endif %}
 
-                        {% endif %}
-                    </tbody>
-                </table>
-                <hr>
-                <table class='table table-dark table-striped'>
-                    <thead>
-                        <tr>
-                        <th scope="col">Importe Compra</th>
-                        <th id="importe" value={{compra.costo_plus_adicionales}} moneda={{compra.moneda.nombre}} scope="col">${{compra.costo_plus_adicionales|floatformat:2}}</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr>
-                            <th scope="col">Impuestos</th>
-                            <th scope="col">${{compra.costo_iva|floatformat:2}}</th>
-                        </tr>
-                        {% if compra.impuestos_adicionales %}
-                        <tr>
-                            <th scope="col">Impuestos Adicionales</th>
-                            <th scope="col">${{compra.impuestos_adicionales|floatformat:2}}</th>
-                        </tr>
-                        {% endif %}
-                        {% if compra.costo_fletes > 0 %}
-                        <tr>
-                            <th scope="col">Flete</th>
-                            <th scope="col">${{compra.costo_fletes}}</th>
-                        </tr>
-                        {% endif %}
-                        <tr>
-                            <th scope="col">Pagado:</th>
-                            <th id="total" value={{suma_pagos}} scope="col" style="color:#3e92cc" monto="{{monto}}">${{monto|floatformat:2}}</th>
-                        </tr>
-                        <tr>
-                            <th scope="col">Remanente:</th>
-                            <th>${{remanente|floatformat:2}}</th>
-                        </tr>
-                    </tbody>
-                </table>
+        <!-- PAGOS REGISTRADOS -->
 
-                <table class='table table-dark table-striped'>
-                    <thead>
-                        <tr>
-                            <th scope="col-3">#</th>
-                            <th scope="col-2">Pagado</th>
-                            <th scope="col-2">Moneda</th>
-                            <th scope="col-2">T.C.</th>
-                            <th scope="col-3">Cuenta</th>
-                            <th scope="col-3">Fecha</th>
-                            <th scope="col-2">Pago</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                    {% for p in pagos_alt %}
-                        <tr>
-                            <th scope="row">{{p.id}}</th>
-                            <td>{{p.monto}}</td>
-                            <td>{{p.cuenta.moneda}}</td>
-                            {% if p.tipo_de_cambio %}
-                            <td>{{p.tipo_de_cambio}}</td>
-                            {% else %}
-                            <td></td>
-                            {% endif %}
-                            <td>{{p.cuenta.banco}} - {{p.cuenta.cuenta}}</td>
-                            <td>{{p.pagado_date}}</td>
-                            <td>
-                                <a href="{{p.comprobante_pago.url}}" download class="btn btn-outline-info">
-                                    <i class="fa-solid fa-file-invoice-dollar"></i>
-                                </a>
-                            </td>
-                        </tr>
-                   {% endfor %}
-                   </tbody>
-                </table>
-       
+        <div class="sv-summary-card">
 
-        
-            
-                {% csrf_token %}
-                <div class="row my-2">
-                    <div class="col-12">
-                        <div class="input-group mb-3">
-                        <span class="input-group-text" id="basic-addon1"><i class="fa-solid fa-list"></i></span>
-                            <div class="form-floating form-floating-group flex-grow-1">   
-                                {{form.saldo_a_favor|add_class:"form-control"|append_attr:"placeholder= Saldo a favor"}}
-                                <label style="color: #121212;" for="id_area">Saldo a favor</label>
+            <div class="sv-summary-icon">
+                <i class="fa-solid fa-money-bill-transfer"></i>
+            </div>
+
+            <div>
+                <span class="sv-summary-label">
+                    Pagos registrados
+                </span>
+
+                <strong class="sv-summary-value">
+                    ${{ monto|floatformat:2|intcomma }}
+                </strong>
+            </div>
+
+        </div>
+
+        <!-- REMANENTE -->
+
+        <div class="sv-summary-card">
+
+            <div class="sv-summary-icon">
+                <i class="fa-solid fa-wallet"></i>
+            </div>
+
+            <div>
+                <span class="sv-summary-label">
+                    Remanente registrado
+                </span>
+
+                <strong class="sv-summary-value
+                    {% if remanente < 0 %}
+                        text-danger
+                    {% endif %}">
+
+                    ${{ remanente|floatformat:2|intcomma }}
+
+                </strong>
+            </div>
+
+        </div>
+
+        <!-- MONEDA -->
+
+        <div class="sv-summary-card">
+
+            <div class="sv-summary-icon">
+                <i class="fa-solid fa-coins"></i>
+            </div>
+
+            <div>
+                <span class="sv-summary-label">
+                    Moneda
+                </span>
+
+                <strong class="sv-summary-value">
+                    {{ compra.moneda }}
+                </strong>
+            </div>
+
+        </div>
+
+    </div>
+
+
+    <!-- ========================================= -->
+    <!-- 2. FORMULARIO ADMINISTRATIVO              -->
+    <!-- ========================================= -->
+
+    <div class="sv-card">
+
+        <div class="sv-card-header">
+
+            <div>
+                <h5 class="sv-card-title">
+                    <i class="fa-solid fa-file-circle-plus"></i>
+                    Solicitud de ajuste administrativo
+                </h5>
+
+                <p class="sv-card-subtitle">
+                    Regularización de pagos excedentes
+                </p>
+            </div>
+
+            <span class="sv-badge sv-badge-primary">
+                Administrativo
+            </span>
+
+        </div>
+
+        <form method="POST"
+              enctype="multipart/form-data"
+              hx-post="{{ request.path }}"
+              hx-encoding="multipart/form-data"
+              hx-target="closest .modal-content"
+              hx-swap="innerHTML"
+              hx-disabled-elt="find button[type='submit']">
+
+            {% csrf_token %}
+
+            <div class="sv-card-body">
+
+                <!-- INFORMACIÓN DEL PROCEDIMIENTO -->
+
+                <div class="alert alert-info mb-4">
+
+                    <div class="d-flex align-items-start gap-3">
+
+                        <i class="fa-solid fa-circle-info mt-1"></i>
+
+                        <div>
+
+                            <strong>
+                                Regularización de pago excedente
+                            </strong>
+
+                            <div class="small mt-1">
+                                Al registrar esta solicitud se generará
+                                automáticamente una No Conformidad
+                                administrativa y un ajuste pendiente
+                                de autorización por parte del
+                                Superintendente de Tesorería.
                             </div>
+
+                            <div class="small mt-2">
+                                El comprador responsable determinará
+                                posteriormente el mecanismo de
+                                recuperación con el proveedor.
+                            </div>
+
                         </div>
+
                     </div>
+
                 </div>
-                <label for="form.comprobante_pago" class="col-auto col-form-label my-1"><strong>Comprobante PDF:</strong></label>
-                {{form2.comprobante_pdf|add_class:'form-control'}}         
-                <label for="form.comprobante_pago" class="col-auto col-form-label my-1"><strong>Comprobante XML:</strong></label>
-                 {{form2.comprobante_xml|add_class:'form-control'}}
-        </div>  
-        <div class="modal-footer">
-            <button id="myBtn" type="submit" class="btn btn-success">Registrar</button>
-            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
-           
-        
-         </div>
-         </form>
-    
+
+
+                <!-- ERRORES GENERALES -->
+
+                {% if form.non_field_errors %}
+
+                    <div class="alert alert-danger">
+
+                        {% for error in form.non_field_errors %}
+                            <div>{{ error }}</div>
+                        {% endfor %}
+
+                    </div>
+
+                {% endif %}
+
+
+                <!-- MONTO -->
+
+                <div class="mb-3">
+
+                    <label for="{{ form.monto.id_for_label }}"
+                           class="form-label fw-bold">
+
+                        Importe pagado en exceso
+
+                        <span class="text-danger">*</span>
+
+                    </label>
+
+                    <div class="input-group">
+
+                        <span class="input-group-text">
+                            $
+                        </span>
+
+                        {{ form.monto }}
+
+                        <span class="input-group-text">
+                            {{ compra.moneda }}
+                        </span>
+
+                    </div>
+
+                    <div class="form-text">
+                        Capture únicamente el importe excedente,
+                        no el total de la transferencia realizada.
+                    </div>
+
+                    {% for error in form.monto.errors %}
+
+                        <div class="text-danger small mt-1">
+                            {{ error }}
+                        </div>
+
+                    {% endfor %}
+
+                </div>
+
+
+                <!-- MOTIVO -->
+
+                <div class="mb-3">
+
+                    <label for="{{ form.motivo.id_for_label }}"
+                           class="form-label fw-bold">
+
+                        Motivo del ajuste
+
+                        <span class="text-danger">*</span>
+
+                    </label>
+
+                    {{ form.motivo }}
+
+                    <div class="form-text">
+                        Describa las circunstancias que originaron
+                        el pago excedente.
+                    </div>
+
+                    {% for error in form.motivo.errors %}
+
+                        <div class="text-danger small mt-1">
+                            {{ error }}
+                        </div>
+
+                    {% endfor %}
+
+                </div>
+
+
+                <!-- COMPROBANTE -->
+
+                <div class="mb-3">
+
+                    <label for="{{ form.comprobante_pdf.id_for_label }}"
+                           class="form-label fw-bold">
+
+                        Comprobante documental
+
+                    </label>
+
+                    {{ form.comprobante_pdf }}
+
+                    <div class="form-text">
+                        Adjunte la evidencia documental que respalda
+                        la solicitud de regularización.
+                        Formato permitido: PDF.
+                    </div>
+
+                    {% for error in form.comprobante_pdf.errors %}
+
+                        <div class="text-danger small mt-1">
+                            {{ error }}
+                        </div>
+
+                    {% endfor %}
+
+                </div>
+
+            </div>
+
+
+            <!-- BOTONES -->
+
+            <div class="sv-card-footer">
+
+                <div class="d-flex justify-content-end gap-2">
+
+                    <button type="button"
+                            class="sv-btn sv-btn-outline"
+                            data-bs-dismiss="modal">
+
+                        <i class="fa-solid fa-xmark"></i>
+                        Cancelar
+
+                    </button>
+
+                    <button type="submit"
+                            class="sv-btn sv-btn-primary">
+
+                        <i class="fa-solid fa-check"></i>
+                        Solicitar ajuste
+
+                    </button>
+
+                </div>
+
+            </div>
+
+        </form>
+
+    </div>
+
+
+    <!-- ========================================= -->
+    <!-- 3. HISTORIAL DE AJUSTES                    -->
+    <!-- ========================================= -->
+
+    <div class="sv-card mt-3">
+
+        <div class="sv-card-header">
+
+            <div>
+
+                <h5 class="sv-card-title">
+                    <i class="fa-solid fa-clock-rotate-left"></i>
+                    Historial de ajustes
+                </h5>
+
+                <p class="sv-card-subtitle">
+                    Ajustes financieros vinculados a esta OC
+                </p>
+
+            </div>
+
+        </div>
+
+        {% if ajustes %}
+
+            <div class="sv-table-wrap">
+
+                <table class="sv-table">
+
+                    <thead>
+
+                        <tr>
+                            <th>Ajuste / NC</th>
+                            <th>Origen</th>
+                            <th class="text-end">Monto</th>
+                            <th>Autorización</th>
+                            <th>Recuperación</th>
+                            <th>Fecha</th>
+                            <th>Comprobante</th>
+                        </tr>
+
+                    </thead>
+
+                    <tbody>
+
+                        {% for ajuste in ajustes %}
+
+                            <tr>
+
+                                <!-- FOLIO -->
+
+                                <td>
+
+                                    <span class="sv-folio">
+                                        AJ{{ ajuste.id }}
+                                    </span>
+
+                                    {% if ajuste.nc %}
+
+                                        <small class="sv-cell-subtitle">
+                                            NC{{ ajuste.nc.id }}
+                                        </small>
+
+                                    {% endif %}
+
+                                </td>
+
+
+                                <!-- ORIGEN -->
+
+                                <td>
+                                    {{ ajuste.get_origen_display }}
+                                </td>
+
+
+                                <!-- MONTO -->
+
+                                <td class="text-end">
+
+                                    <strong>
+                                        ${{ ajuste.monto|floatformat:2|intcomma }}
+                                    </strong>
+
+                                    <small class="sv-cell-subtitle">
+                                        {{ ajuste.moneda }}
+                                    </small>
+
+                                </td>
+
+
+                                <!-- AUTORIZACIÓN -->
+
+                                <td>
+
+                                    {% if ajuste.esta_aprobado == True %}
+
+                                        <span class="sv-badge sv-badge-success">
+                                            <i class="fa-solid fa-check"></i>
+                                            Aprobado
+                                        </span>
+
+                                    {% elif ajuste.esta_aprobado == False %}
+
+                                        <span class="sv-badge sv-badge-danger">
+                                            <i class="fa-solid fa-xmark"></i>
+                                            Rechazado
+                                        </span>
+
+                                    {% else %}
+
+                                        <span class="sv-badge sv-badge-warning">
+                                            <i class="fa-solid fa-clock"></i>
+                                            Pendiente
+                                        </span>
+
+                                    {% endif %}
+
+                                </td>
+
+
+                                <!-- TIPO DE RECUPERACIÓN -->
+
+                                <td>
+
+                                    {% if ajuste.tipo == 'DEVOLUCION' %}
+
+                                        <span class="sv-badge sv-badge-primary">
+
+                                            <i class="fa-solid fa-money-bill-transfer"></i>
+                                            Devolución
+
+                                        </span>
+
+                                    {% elif ajuste.tipo == 'SALDO_FAVOR' %}
+
+                                        <span class="sv-badge sv-badge-success">
+
+                                            <i class="fa-solid fa-wallet"></i>
+                                            Saldo a favor
+
+                                        </span>
+
+                                    {% else %}
+
+                                        <span class="sv-badge sv-badge-neutral">
+
+                                            <i class="fa-solid fa-clock"></i>
+                                            Por definir
+
+                                        </span>
+
+                                    {% endif %}
+
+                                </td>
+
+
+                                <!-- FECHA -->
+
+                                <td>
+
+                                    <div class="sv-date">
+
+                                        <strong>
+                                            {{ ajuste.creado_en|date:"d/m/Y" }}
+                                        </strong>
+
+                                        <small>
+                                            {{ ajuste.creado_en|date:"H:i" }}
+                                        </small>
+
+                                    </div>
+
+                                </td>
+
+
+                                <!-- COMPROBANTE -->
+
+                                <td>
+
+                                    {% if ajuste.comprobante_pdf %}
+
+                                        <a href="{{ ajuste.comprobante_pdf.url }}"
+                                           target="_blank"
+                                           rel="noopener noreferrer"
+                                           class="sv-btn sv-btn-outline sv-btn-icon"
+                                           title="Consultar comprobante">
+
+                                            <i class="fa-solid fa-file-pdf"></i>
+
+                                        </a>
+
+                                    {% else %}
+
+                                        <span class="text-muted">
+                                            Sin archivo
+                                        </span>
+
+                                    {% endif %}
+
+                                </td>
+
+                            </tr>
+
+                        {% endfor %}
+
+                    </tbody>
+
+                </table>
+
+            </div>
+
+        {% else %}
+
+            <div class="sv-empty">
+
+                <div class="sv-empty-icon">
+                    <i class="fa-solid fa-wallet"></i>
+                </div>
+
+                <span class="sv-empty-title">
+                    Sin ajustes registrados
+                </span>
+
+                <span class="sv-empty-text">
+                    Esta orden de compra no cuenta con ajustes
+                    financieros registrados.
+                </span>
+
+            </div>
+
+        {% endif %}
+
+    </div>
+
 </div>
-
-<script src="https://code.jquery.com/jquery-3.6.0.min.js" integrity="sha256-/xUj+3OJU5yExlq6GSYGSHk7tPXikynS7ogEvDej/m4=" crossorigin="anonymous"></script>
-<script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
-<script src="//cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script>
-//document.body.addEventListener('htmx:configRequest', (event) => {
-//    event.detail.headers['X-CSRFToken'] = '{{ csrf_token }}';
-//});
-
-
-
-</script>
-{% endblock %}
-</body>
-</html>
+</div>

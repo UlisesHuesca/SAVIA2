@@ -204,6 +204,30 @@ class AjusteProveedorForm(forms.ModelForm):
 
         return cleaned_data
 
+class AjusteProveedorAdministrativoForm(AjusteProveedorForm):
+
+    class Meta(AjusteProveedorForm.Meta):
+
+        fields = ['monto', 'motivo', 'comprobante_pdf',]
+
+    def __init__(self, *args, **kwargs):
+
+        super().__init__(*args, **kwargs)
+
+        self.fields['monto'].widget.attrs.update({
+            'placeholder': '0.00',
+            'min': '0.0001',
+        })
+
+        self.fields['motivo'].widget.attrs.update({
+            'placeholder': (
+                'Describa el motivo por el cual se realizó '
+                'un pago excedente al proveedor...'
+            ),
+            'rows': 4,
+        })
+
+
 class DevolucionProveedorForm(forms.ModelForm):
 
     class Meta:

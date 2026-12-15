@@ -41,10 +41,11 @@ from requisiciones.views import get_image_base64
 from tesoreria.services.complemento_pdf import generar_pdf_complemento
 from .forms import (PagoForm, Facturas_Form, Facturas_Completas_Form, Saldo_Form, ComprobanteForm, CompraSaldo_Form, Cargo_Abono_Form, Cargo_Abono_Tipo_Form, 
                     Saldo_Inicial_Form, Transferencia_Form, UploadFileForm, UploadComplementoForm, Cargo_Abono_No_Documento_Form, EstadoCuentaForm, FacturaPDFForm,
-                    DevolucionProveedorForm, SaldoFavorProveedorForm)
+                    DevolucionProveedorForm, SaldoFavorProveedorForm, AjusteProveedorAdministrativoForm)
 from .filters import PagoFilter, Matriz_Pago_Filter, Estado_Cuenta_Filter
 from viaticos.filters import Solicitud_Viatico_Filter
 from gastos.filters import Solicitud_Gasto_Filter
+from entradas.models import No_Conformidad, Tipo_Nc, Cierre_Nc
 from user.models import Profile
 from .utils import extraer_texto_de_pdf, encontrar_variables, extraer_texto_pdf_prop, descargar_documentos_pagos, extraer_datos_xml_carpetas
 import pytz  # Si estás utilizando pytz para manejar zonas horarias
@@ -57,8 +58,7 @@ import socket
 from PIL import Image
 
 import re
-from openpyxl.styles import numbers
-from openpyxl.chart import BarChart, Reference
+
 from .tasks import validar_lote_facturas
 from urllib.parse import urlencode
 import requests
@@ -66,6 +66,7 @@ from xml.sax.saxutils import escape
 
 
 from datetime import date, datetime, timedelta, time as datetime_time
+import datetime as dt
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 import decimal
 import os
@@ -82,7 +83,9 @@ from xlsxwriter.utility import xl_col_to_name
 from openpyxl import Workbook
 from openpyxl.styles import NamedStyle, Font, PatternFill
 from openpyxl.utils import get_column_letter
-import datetime as dt
+from openpyxl.styles import numbers
+from openpyxl.chart import BarChart, Reference
+
 
 #PDF generator
 from reportlab.pdfgen import canvas
@@ -723,7 +726,7 @@ def compras_pagos(request, pk):
 
     productos = ArticuloComprado.objects.filter(oc=pk)
     productos_criticos = productos.filter(producto__producto__articulos__producto__producto__critico=True)
-    pagos = Pago.objects.filter(oc=compra.id, hecho=True, spei_devuelto = False) #.aggregate(Sum('monto'))
+    pagos = Pago.objects.filter(oc=compra.id, hecho=True, spei_devuelto = False, eliminado = False) #.aggregate(Sum('monto'))
     sub = Subproyecto.objects.get(id=compra.req.orden.subproyecto.id)
     pagos_alt = pagos
     suma_pago = 0
@@ -1167,54 +1170,101 @@ def edit_comprobante_pago(request, pk):
 
 
 @perfil_seleccionado_required
+@transaction.atomic
 def saldo_a_favor(request, pk):
+
     pk_profile = request.session.get('selected_profile_id')
-    usuario = Profile.objects.get(id = pk_profile)
-    compra = Compra.objects.get(id=pk)
-    pagos = Pago.objects.filter(oc=compra.id, hecho=True) #.aggregate(Sum('monto'))
-    saldo, created = Comprobante_saldo_favor.objects.get_or_create(oc=compra, hecho=False)
-    form2 = Saldo_Form(instance = saldo)
-    form = CompraSaldo_Form(instance = compra)
-    suma_pago = 0
+    usuario = Profile.objects.get(id=pk_profile)
+
+    compra = get_object_or_404(Compra, id=pk)
+
+    # 1. INFORMACIÓN FINANCIERA DE LA OC
+
+    pagos = Pago.objects.filter(oc=compra, hecho=True, eliminado=False, spei_devuelto=False).exclude(tipo__nombre='ABONO').select_related('cuenta__moneda')
+
+    suma_pago = Decimal('0.00')
+
     for item in pagos:
-        if item.oc.moneda.nombre == "DOLARES":
-            if item.cuenta.moneda.nombre == "PESOS":
-                monto_pago = item.monto/item.tipo_de_cambio
-                suma_pago = suma_pago + monto_pago
+        if compra.moneda.nombre == 'DOLARES':
+            if item.cuenta.moneda.nombre == 'PESOS':
+                monto_pago = item.monto / item.tipo_de_cambio
+
             else:
-                suma_pago = suma_pago + item.monto
+                monto_pago = item.monto
         else:
-            suma_pago = suma_pago + item.monto
+            monto_pago = item.monto
 
-    remanente = compra.costo_oc - suma_pago
+        suma_pago += monto_pago
 
+    total_oc = compra.costo_plus_adicionales
+    remanente = total_oc - suma_pago
+
+    # 2. FORMULARIO ADMINISTRATIVO
+
+    form = AjusteProveedorAdministrativoForm()
 
     if request.method == 'POST':
-        form2 = Saldo_Form(request.POST, request.FILES, instance = saldo)
-        form = CompraSaldo_Form( request.POST, instance = compra)
-        if form.is_valid() and form2.is_valid():
-            form.save()
-            saldo = form2.save(commit=False)
-            saldo.subido_por = usuario
-            saldo.fecha_subido = date.today()
-            saldo.hora_subido = datetime.now().time()
-            saldo.hecho = True
-            saldo.save()
-            if remanente <= compra.saldo_a_favor:
-                compra.pagada = True
-            compra.save()
-            messages.success(request,f'El saldo se ha registrado correctamente, {usuario.staff.staff.first_name}')
-            return HttpResponse(status=204) 
 
-    context= {
-        'compra':compra,
-        'monto':suma_pago,
-        'remanente':remanente,
-        'form':form,
-        'form2':form2,
+        form = AjusteProveedorAdministrativoForm(request.POST,request.FILES)
+
+        if form.is_valid():
+
+            ahora = timezone.localtime()
+            tipo_nc = Tipo_Nc.objects.get(nombre__iexact='Administrativa')
+
+            # 3. CREAR NC ADMINISTRATIVA
+           
+            nc = No_Conformidad.objects.create(
+                almacenista=usuario,
+                oc=compra,
+                comentario=form.cleaned_data['motivo'][:250],
+                tipo_nc=tipo_nc,
+                nc_date=ahora.date(),
+                nc_hora=ahora.time(),
+                completo=True
+            )
+
+            # 4. CREAR AJUSTE ADMINISTRATIVO
+
+            ajuste = form.save(commit=False)
+
+            ajuste.oc = compra
+            ajuste.nc = nc
+            ajuste.origen = 'ADMINISTRATIVO'
+            ajuste.tipo = None
+            ajuste.creado_por = usuario
+            ajuste.esta_aprobado = None
+
+            ajuste.save()
+
+           
+            # 5. NOTIFICACIONES
+
+            # Pendiente:
+            # Notificar al comprador responsable.
+            # Notificar al Superintendente de Tesorería.
+
+            messages.success(request,f'Se ha generado correctamente la NC administrativa #{nc.id} y el ajuste #{ajuste.id}. Pendiente de autorización.')
+
+            return HttpResponse(status=204)
+
+   
+    # 6. HISTORIAL DE AJUSTES
+   
+
+    ajustes = AjusteProveedor.objects.filter(oc=compra).select_related('nc','nc__tipo_nc','creado_por','aprobado_por').order_by('-creado_en')
+
+    context = {
+        'compra': compra,
+        'usuario': usuario,
+        'monto': suma_pago,
+        'total_oc': total_oc,
+        'remanente': remanente,
+        'form': form,
+        'ajustes': ajustes,
     }
 
-    return render(request, 'tesoreria/saldo_a_favor.html',context)
+    return render(request, 'tesoreria/saldo_a_favor.html', context)
 
 # Create your views here.
 @perfil_seleccionado_required
@@ -1595,7 +1645,11 @@ def matriz_pagos(request):
         )
             .order_by('-pagado_real')
         )
+
+    pagos = pagos.filter(eliminado=False)
+    
     myfilter = Matriz_Pago_Filter(request.GET, queryset=pagos, tesorero = usuario)
+    
     pagos = myfilter.qs
     
 
@@ -2388,7 +2442,9 @@ def control_documentos(request):
             )
                 .order_by('-pagado_real')
             )
-    
+
+
+    pagos = pagos.filter(eliminado=False)
     myfilter = Matriz_Pago_Filter(request.GET, queryset=pagos, tesorero=usuario)
     pagos = myfilter.qs
     #Los distritos se definen de forma "dinámica" de acuerdo a los almacenes que tiene el usuario en el perfil

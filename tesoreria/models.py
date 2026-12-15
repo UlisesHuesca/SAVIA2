@@ -625,6 +625,7 @@ class AjusteProveedor(models.Model):
 
     ORIGEN_CHOICES = [
         ('NO_CONFORMIDAD', 'No Conformidad'),
+        ('ADMINISTRATIVO', 'Ajuste administrativo'),
         ('REMANENTE_ANTICIPO', 'Remanente de anticipo'),
         ('PAGO_EXCESO', 'Pago en exceso'),
         ('PAGO_DUPLICADO', 'Pago duplicado'),
@@ -640,7 +641,7 @@ class AjusteProveedor(models.Model):
     oc = models.ForeignKey('compras.Compra',on_delete=models.PROTECT, related_name='ajustes_proveedor')
     nc = models.ForeignKey('entradas.No_Conformidad', on_delete=models.PROTECT, null=True, blank=True, related_name='ajustes_proveedor')
     origen = models.CharField(max_length=25, choices=ORIGEN_CHOICES)
-    tipo = models.CharField(max_length=20, choices=TIPO_CHOICES)
+    tipo = models.CharField(max_length=20, choices=TIPO_CHOICES, null=True, blank=True)
     motivo = models.TextField()
     monto = models.DecimalField(max_digits=14, decimal_places=4, validators=[MinValueValidator(Decimal('0.0001'))])
     creado_por = models.ForeignKey(Profile, on_delete=models.PROTECT, related_name='ajustes_proveedor_creados')

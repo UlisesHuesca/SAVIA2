@@ -367,8 +367,8 @@
                                     <button type="button" class="sv-btn sv-btn-warning sv-btn-icon"
                                             data-bs-toggle="modal" data-bs-target="#dialog"
                                             hx-target="#document" hx-get="{% url 'saldo-a-favor' compra.id %}"
-                                            title="Registrar saldo a favor"
-                                            aria-label="Registrar saldo a favor">
+                                            title="Solicitar ajuste administrativo"
+                                            aria-label="Solicitar ajuste administrativo">
                                         <i class="fa-solid fa-scale-balanced"></i>
                                     </button>
                                     {% endif %}
@@ -483,9 +483,16 @@
     </form>
 </main>
 
-<div class="modal fade" id="dialog" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable"
-         id="document" role="document" hx-target="this"></div>
+<div class="modal fade" id="dialog" tabindex="-1">
+
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+
+        <div class="modal-content" id="document">
+
+        </div>
+
+    </div>
+
 </div>
 
 <div class="modal fade" id="pdfModal" tabindex="-1" aria-hidden="true">
