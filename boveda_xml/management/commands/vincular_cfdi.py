@@ -451,6 +451,9 @@ class Command(BaseCommand):
                 facturas_ids = self._resolver_facturas(doctos)
                 if facturas_ids:
                     comp.facturas.set(Facturas.objects.filter(pk__in=facturas_ids))
+                    if not comp.hecho:
+                        comp.hecho=True
+                        comp.save(update_fields=["hecho"])
                     self.resultados["complementos_enriquecidos"] += 1
                     self._log(f"UUID={cfdi.uuid} → complemento #{existente_pk} (enriquecido)")
                     return
@@ -505,6 +508,7 @@ class Command(BaseCommand):
                 subido_por=cfdi.subido_por,
                 fecha_subido=cfdi.fecha_subido.date() if cfdi.fecha_subido else None,
                 hora_subido=cfdi.fecha_subido.time() if cfdi.fecha_subido else None,
+                hecho=True,
             )
 
             if cfdi.archivo_xml:
