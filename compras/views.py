@@ -3,6 +3,7 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.http import JsonResponse, HttpResponse, HttpResponseRedirect, FileResponse
 from django.views.decorators.cache import cache_page
+from django.views.decorators.http import require_POST
 from django.db import transaction
 from django.db.models import F, Avg, Value, ExpressionWrapper, fields, Sum, Q, DateField, Count, Case, When, Value, DecimalField, Prefetch
 from django.db.models.functions import Concat, Coalesce
@@ -27,9 +28,9 @@ from requisiciones.models import Requis, ArticulosRequisitados
 from user.models import Profile
 from tesoreria.models import Pago, Facturas
 from user.decorators import perfil_seleccionado_required, tipo_usuario_requerido
-from .utils import  obtener_correcciones_oc
+from .utils import  obtener_correcciones_oc, usuario_puede_eliminar_evidencia
 from .filters import CompraFilter, ArticulosRequisitadosFilter,  ArticuloCompradoFilter, HistoricalArticuloCompradoFilter, HistoricalCompraFilter, ComparativoFilter
-from .models import ArticuloComprado, Compra, Proveedor_direcciones, Cond_pago, Uso_cfdi, Moneda, Comparativo, Item_Comparativo, Proveedor
+from .models import ArticuloComprado, Compra, Proveedor_direcciones, Cond_pago, Uso_cfdi, Moneda, Comparativo, Item_Comparativo, Proveedor, Evidencia
 from .forms import CompraForm, ArticuloCompradoForm, ArticulosRequisitadosForm, ComparativoForm, Item_ComparativoForm, Compra_ComentarioForm, UploadFileForm, Compra_ComentarioGerForm, RequisDevolucionForm
 from requisiciones.forms import Articulo_Cancelado_Form
 from requisiciones.filters import RequisFilter
@@ -7068,3 +7069,35 @@ def debida_diligencia_create(request):
         'relacion_formset': relacion_formset,
         'responsable_formset': responsable_formset
     })
+
+
+@require_POST
+@perfil_seleccionado_required
+def eliminar_evidencia(request, pk):
+    pk_perfil = request.session.get('selected_profile_id')
+    try:
+        pefil = Profile.objects.get(id=pk_perfil)
+    except Profile.DoesNotExist:
+        return JsonResponse(
+            {'success': False, 'error': 'Perfil no encontrado'},
+            status=403
+        )
+    evidencia = get_object_or_404(Evidencia, id=pk)
+
+    if not usuario_puede_eliminar_evidencia(pefil,evidencia):
+        return JsonResponse(
+            {'success': False, 'error': 'No tienes permisos para eliminar esta evidencia'},
+            status=403
+        )
+
+    try:
+        ruta = evidencia.file.path if evidencia.file else None
+        evidencia.delete()
+        if ruta and os.path.isfile(ruta):
+            os.remove(ruta)
+        return JsonResponse({'success': True})
+    except Exception as exc:
+        return JsonResponse(
+            {'success': False, 'error': f'No se pudo eliminar: {exc}'},
+            status=500
+        )

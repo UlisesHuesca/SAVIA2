@@ -96,6 +96,17 @@
                                     title="Visualizar evidencia">
                                 <i class="fa-solid fa-eye"></i>
                             </button>
+                            {% if evidencia.puede_eliminar %}
+                            <button type="button"
+                                    class="sv-btn sv-btn-danger sv-btn-icon js-eliminar-evidencia"
+                                    data-evidencia-id="{{ evidencia.id|unlocalize }}"
+                                    data-evidencia-nombre="{{ evidencia.file.name }}"
+                                    data-delete-url="{% url 'evidencia-eliminar' evidencia.id|unlocalize %}"
+                                    title="Eliminar evidencia"
+                                    aria-label="Eliminar evidencia">
+                                <i class="fa-solid fa-trash-can"></i>
+                            </button>
+                            {% endif %}
                         </div>
                     </td>
 
@@ -167,7 +178,7 @@
                     <span>Cargando evidencia…</span>
                 </div>
 
-                <!-- Visualización PDF -->
+                <!-- Visualización PDF  -->
                 <iframe id="evidenciaPreviewFrame"
                         class="sv-document-frame d-none"
                         title="Vista previa de evidencia PDF">
@@ -188,12 +199,122 @@
 </section>
 
 <script>
-document.querySelectorAll('.js-preview-evidencia').forEach(function (boton) {
-    boton.addEventListener('click', function () {
-        const link = document.getElementById('evidenciaPreviewDescarga');
-        if (!link) return;
-        link.href = boton.dataset.url;
-        link.setAttribute('download', boton.dataset.nombre || 'evidencia');
+(function () {
+    // --- Preview (el que ya tenías) ---
+    document.querySelectorAll('.js-preview-evidencia').forEach(function (boton) {
+        boton.addEventListener('click', function () {
+            const link = document.getElementById('evidenciaPreviewDescarga');
+            if (!link) return;
+            link.href = boton.dataset.url;
+            link.setAttribute('download', boton.dataset.nombre || 'evidencia');
+        });
     });
-});
+
+    // --- Eliminar (nuevo, con doble confirmación) ---
+    function getCookie(name) {
+        const m = document.cookie.match(new RegExp('(^|;\\s*)' + name + '=([^;]*)'));
+        return m ? decodeURIComponent(m[2]) : '';
+    }
+
+    async function confirmarEliminacion(nombre) {
+        const primera = await Swal.fire({
+            title: '¿Estás seguro que deseas eliminar la evidencia?',
+            html: `<div style="text-align:left">
+                     <strong>Archivo:</strong> ${nombre || 'evidencia'}<br>
+                     <small class="text-muted">Se eliminará el archivo y su registro.</small>
+                   </div>`,
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: 'Sí, continuar',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#dc3545',
+            cancelButtonColor: '#6c757d',
+            reverseButtons: true,
+            allowOutsideClick: false,
+        });
+        if (!primera.isConfirmed) return false;
+
+        const segunda = await Swal.fire({
+            title: 'Confirma la eliminación',
+            text: 'Esta acción no se puede deshacer.',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: 'Sí, eliminar definitivamente',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#dc3545',
+            cancelButtonColor: '#6c757d',
+            reverseButtons: true,
+            allowOutsideClick: false,
+        });
+        return segunda.isConfirmed;
+    }
+
+    document.querySelectorAll('.js-eliminar-evidencia').forEach(function (boton) {
+        boton.addEventListener('click', async function () {
+            const id       = boton.dataset.evidenciaId;
+            const nombre   = boton.dataset.evidenciaNombre;
+            const url      = boton.dataset.deleteUrl;
+            const fila     = boton.closest('tr');
+
+            const confirmado = await confirmarEliminacion(nombre);
+            if (!confirmado) return;
+
+            boton.disabled = true;
+            Swal.fire({
+                title: 'Eliminando…',
+                allowOutsideClick: false,
+                didOpen: () => Swal.showLoading(),
+            });
+
+            try {
+                const formData = new FormData();
+                formData.append('csrfmiddlewaretoken', getCookie('csrftoken'));
+
+                const response = await fetch(url, {
+                    method: 'POST',
+                    body: formData,
+                    credentials: 'same-origin',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                });
+
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data.success) {
+                    throw new Error(data.error || 'No se pudo eliminar la evidencia.');
+                }
+
+                // Quitar la fila y actualizar el contador
+                if (fila) fila.remove();
+
+                const badge = document.querySelector('#seccionEvidencias .sv-badge-neutral');
+                if (badge) {
+                    const m = badge.textContent.match(/\d+/);
+                    if (m) badge.textContent = (parseInt(m[0], 10) - 1) + ' archivo(s)';
+                }
+
+                // Si ya no quedan filas visibles, mostrar el estado vacío
+                const tbody = document.getElementById('tablaEvidencias');
+                if (tbody && !tbody.querySelector('tr:not(.js-evidencias-sin-resultados):not(.js-evidencias-vacio)')) {
+                    const vacio = tbody.querySelector('.js-evidencias-vacio');
+                    if (vacio) vacio.classList.remove('d-none');
+                }
+
+                Swal.fire({
+                    title: 'Eliminada',
+                    text: 'La evidencia se eliminó correctamente.',
+                    icon: 'success',
+                    timer: 1800,
+                    showConfirmButton: false,
+                });
+            } catch (error) {
+                Swal.fire({
+                    title: 'Error',
+                    text: error.message || 'No se pudo eliminar la evidencia.',
+                    icon: 'error',
+                });
+            } finally {
+                boton.disabled = false;
+            }
+        });
+    });
+})();
 </script>

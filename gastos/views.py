@@ -34,6 +34,7 @@ from solicitudes.models import Proyecto, Subproyecto, Operacion
 from tesoreria.models import Pago, Cuenta, Facturas, Tipo_Pago
 from compras.models import Proveedor_direcciones, CategoriaEvidencia
 from compras.forms import EvidenciaForm
+from compras.utils import usuario_puede_eliminar_evidencia
 from tesoreria.forms import Facturas_Gastos_Form, Transferencia_Form, Cargo_Abono_Form
 
 from tesoreria.utils import extraer_texto_de_pdf, encontrar_variables, extraer_bloques_formato_2, detectar_formato_pdf, encontrar_variables_bloques
@@ -2566,7 +2567,10 @@ def matriz_facturas_gasto(request, pk):
     except NoReverseMatch:
         pass
 
-    evidencias = (gasto.evidencias.filter(hecho=True, categoria__nombre="Soporte Administrativo").select_related('categoria', 'subido_por').order_by('-uploaded', '-id'))
+    # evidencias = (gasto.evidencias.filter(hecho=True, categoria__nombre="Soporte Administrativo").select_related('categoria', 'subido_por').order_by('-uploaded', '-id'))
+    evidencias = list(gasto.evidencias.filter(hecho=True, categoria__nombre="Soporte Administrativo").select_related('categoria', 'subido_por').order_by('-uploaded', '-id'))
+    for ev in evidencias:
+        ev.puede_eliminar = usuario_puede_eliminar_evidencia(usuario, ev)
 
     # categorias_evidencia = (CategoriaEvidencia.objects.filter(activo=True, nombre="Soporte Administrativo").order_by('nombre'))
     categoria_soporte = get_object_or_404(
