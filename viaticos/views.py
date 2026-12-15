@@ -12,6 +12,7 @@ from django.core.paginator import Paginator
 from django.http import HttpResponse, JsonResponse, FileResponse
 from django.conf import settings
 from django.contrib.staticfiles import finders
+from django.utils import timezone
 
 from user.models import Profile
 from solicitudes.models import Proyecto, Subproyecto, Operacion
@@ -1062,7 +1063,7 @@ def facturas_viaticos(request, pk):
 
     return render(request, 'viaticos/matriz_facturas.html', context)
 
-from django.utils import timezone
+
 
 
 def guardar_factura(factura, archivo_procesado, nombre_archivo, uuid_extraido, fecha_timbrado_extraida, usuario):
