@@ -32,7 +32,7 @@ class FacturasAdmin(admin.ModelAdmin):
     list_display = ('id','oc','factura_pdf')
 
 class ComplementosAdmin(admin.ModelAdmin):
-    search_fields = ['id','uuid']
+    search_fields = ['id','uuid','facturas__uuid']
     raw_id_fields = ('facturas','subido_por','validado_por')
     list_display = ('id','complemento_pdf')
 
