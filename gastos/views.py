@@ -73,6 +73,7 @@ import io
 import datetime as dt
 import pytz
 import re
+import hashlib
 from user.decorators import perfil_seleccionado_required
 
 logger = logging.getLogger(__name__)
@@ -2267,6 +2268,19 @@ def finanzas_transferencia_gastos_autorizados(request):
 
     return render(request, 'gasto/finanzas_pago_gastos_autorizados.html',context)
 
+
+def obtener_hash_comprobante(archivo):
+    sha = hashlib.sha256()
+
+    archivo.seek(0)
+
+    for chunk in archivo.chunks():
+        sha.update(chunk)
+
+    archivo.seek(0)
+
+    return sha.hexdigest()
+
 @perfil_seleccionado_required
 def pago_gasto(request, pk):
     pk_usuario = request.session.get('selected_profile_id')
@@ -2347,62 +2361,229 @@ def pago_gasto(request, pk):
         } for cuenta in cuentas]
 
     if request.method == 'POST':
-        if "myBtn" in request.POST:
-            pago, created = Pago.objects.get_or_create(tesorero = usuario, gasto__distrito = usuario.distritos, hecho=False, gasto=gasto)
-            form = Pago_Gasto_Form(request.POST or None, request.FILES or None, instance = pago)
-            if form.is_valid():
-                pago = form.save(commit = False)
-                 
-                pago.pagado_date = datetime.now()
-                #pago.pagado_hora = datetime.now().time()
-                pago.hecho = True
+      if "myBtn" in request.POST:
+
+        TOLERANCIA = Decimal("0.20")
+
+        with transaction.atomic():
+            
+            # 1. BLOQUEAR EL GASTO
+            
+            gasto = get_object_or_404(Solicitud_Gasto.objects.select_for_update(), id=pk,)
+
+            # 2. VALIDAR EL FORMULARIO
+            
+
+            pago = Pago(tesorero=usuario, gasto=gasto, hecho=False,)
+
+            form = Pago_Gasto_Form(request.POST, request.FILES, instance=pago,)
+
+            if not form.is_valid():
+                messages.error(request,"Verifica los datos del pago.")
+
+            else:
+
+                pago = form.save(commit=False)
+                pago.tesorero = usuario
+                pago.gasto = gasto
                 monto_actual = pago.monto
-                total_pagado = gasto.monto_pagado  + monto_actual
-                #gasto.parcial = gasto.parcial - monto_actual
-                total_sol = gasto.get_total_solicitud
-                TOLERANCIA = Decimal(0.2)
-                #El bloque a continuación se generó para resolver los problemas de redondeo, se comparan las dos cantidades redondeadas en una variable y se activa una bandera (flag) que indica si son iguales o no!
-                if monto_actual <= 0:
-                    messages.error(request, f'El pago {monto_actual} debe ser mayor a 0')
-                else:
-                     # 1) resta parcialidad
-                    nuevo_remanente = gasto.parcial - monto_actual
-                    print('nuevo_remanente',nuevo_remanente)
-                 # 2) si ya cubriste la parcialidad -> cierra "para pago"
-                    if nuevo_remanente < -TOLERANCIA:
-                        messages.error(request, "El pago excede la parcialidad más allá de la tolerancia")
-                    elif abs(nuevo_remanente) <= TOLERANCIA:
-                        gasto.parcial = Decimal("0")
-                        gasto.para_pago = False
-                    else:
-                        gasto.parcial = nuevo_remanente
 
-                    
-                    # 3) si ya cubriste el total del gasto -> marca pagada
-                    if abs(total_sol - total_pagado) <= TOLERANCIA:
-                        gasto.pagada = True
+               
+                # 3. VALIDAR MONTO
 
-                    gasto.save()  
-                    
-                    pago.save()
-                    pagos = Pago.objects.filter(gasto=gasto, hecho=True)
-                    archivo_gasto = attach_gasto_pdf(request, gasto.id)
-                    email = EmailMessage(
-                        f'Gasto Autorizado {gasto.id}',
-                        f'Estimado(a) {gasto.staff.staff.staff.first_name} {gasto.staff.staff.staff.last_name}:\n\nEstás recibiendo este correo porque ha sido pagado el gasto con folio: {gasto.folio}.\n\n\nGrupo Vordcab S.A de C.V.\n\n Este mensaje ha sido automáticamente generado por SAVIA 2.0',
-                        'savia@grupovordcab.com',
-                        ['ulises_huesc@hotmail.com'], #,gasto.staff.staff.staff.email
+                if monto_actual is None or monto_actual <= 0:
+
+                    messages.error(request, "El monto del pago debe ser mayor a cero.")
+
+                    return redirect(request.path)
+
+               
+                # 4. DETECTAR PAGOS DUPLICADOS
+                
+
+                pagos_existentes = Pago.objects.filter(
+                    gasto=gasto,
+                    monto=monto_actual,
+                    cuenta_id=pago.cuenta_id,
+                    pagado_real=pago.pagado_real,
+                    hecho=True,
+                    eliminado=False,
+                    spei_devuelto=False,
+                )
+
+                if pago.comprobante_pago:
+
+                    try:
+
+                        hash_actual = obtener_hash_comprobante(
+                            pago.comprobante_pago
                         )
-                    email.attach(f'Gasto_folio_{gasto.id}.pdf',archivo_gasto,'application/pdf')
-                    email.attach('Pago.pdf',pago.comprobante_pago.read(),'application/pdf')
-                    
-                    #if pagos.count() > 0:
-                        #for item in pagos:
-                        #    email.attach(f'Gasto{gasto.folio}_P{item.id}.pdf',item.comprobante_pago.read(),'application/pdf')
-                    email.send()
 
-                    messages.success(request,f'Gracias por registrar tu pago, {usuario.staff.staff.first_name}')
-                    return redirect('pago-gastos-autorizados')
+                        for pago_anterior in pagos_existentes:
+
+                            if not pago_anterior.comprobante_pago:
+                                continue
+
+                            with pago_anterior.comprobante_pago.open(
+                                'rb'
+                            ) as archivo:
+
+                                hash_anterior = (
+                                    obtener_hash_comprobante(archivo)
+                                )
+
+                            if hash_actual == hash_anterior:
+
+                                logger.warning(
+                                    "Pago duplicado bloqueado. "
+                                    "Gasto=%s | Pago existente=%s | "
+                                    "Usuario=%s | Monto=%s",
+                                    gasto.id,
+                                    pago_anterior.id,
+                                    usuario.id,
+                                    monto_actual,
+                                )
+
+                                messages.warning(request, f"Este pago ya se encuentra registrado con el ID {pago_anterior.id}. No se generó un nuevo pago.")
+
+                                return redirect(request.path)
+
+                    except Exception:
+                        logger.exception("Error verificando comprobante. Gasto=%s", gasto.id,)
+                        messages.error(request,"No fue posible verificar el comprobante. El pago no fue registrado.")
+                        return redirect(request.path)
+
+               
+                # 5. VALIDAR PARCIALIDAD Y SALDO
+               
+
+                parcialidad_actual = (gasto.parcial or Decimal("0.00"))
+
+                monto_pagado = gasto.monto_pagado
+                total_sol = gasto.get_total_solicitud
+
+                total_pagado = monto_pagado + monto_actual
+
+                nuevo_remanente = (parcialidad_actual - monto_actual)
+
+                saldo_pendiente = total_sol - monto_pagado
+
+                if parcialidad_actual <= 0:
+
+                    messages.error(request,"El gasto no tiene parcialidad disponible.")
+                    return redirect(request.path)
+
+                if saldo_pendiente <= 0:
+
+                    messages.warning(request, "El gasto ya se encuentra pagado.")
+                    return redirect(request.path)
+
+                if nuevo_remanente < -TOLERANCIA:
+
+                    messages.error(request,"El pago excede la parcialidad disponible.")
+                    return redirect(request.path)
+
+                if total_pagado > total_sol + TOLERANCIA:
+
+                    messages.error(request,"El pago excede el saldo pendiente del gasto.")
+
+                    return redirect(request.path)
+
+              
+                # 6. ACTUALIZAR PARCIALIDAD
+               
+                if abs(nuevo_remanente) <= TOLERANCIA:
+
+                    gasto.parcial = Decimal("0.00")
+                    gasto.para_pago = False
+                else:
+                    gasto.parcial = nuevo_remanente
+
+                
+                # 7. ACTUALIZAR ESTATUS DEL GASTO
+
+                if abs(total_sol - total_pagado) <= TOLERANCIA:
+
+                    gasto.pagada = True
+
+                
+                # 8. GUARDAR PAGO Y GASTO
+               
+
+                pago.pagado_date = timezone.now()
+                pago.hecho = True
+
+                pago.save()
+
+                gasto.save(update_fields=['parcial','para_pago','pagada',])
+
+        
+        # 9. NOTIFICACIÓN FUERA DE LA TRANSACCIÓN
+
+        if form.is_valid():
+
+            try:
+
+                archivo_gasto = attach_gasto_pdf(request,gasto.id)
+
+                email = EmailMessage(
+                    f'Gasto Autorizado {gasto.id}',
+                    (
+                        f'Estimado(a) '
+                        f'{gasto.staff.staff.staff.first_name} '
+                        f'{gasto.staff.staff.staff.last_name}:'
+                        f'\n\nEstás recibiendo este correo porque '
+                        f'ha sido pagado el gasto con folio: '
+                        f'{gasto.folio}.'
+                        f'\n\nGrupo Vordcab S.A de C.V.'
+                        f'\n\nEste mensaje ha sido automáticamente '
+                        f'generado por SAVIA 2.1'
+                    ),
+                    'savia@grupovordcab.com',
+                    ['ulises_huesc@hotmail.com'],
+                )
+
+                email.attach(
+                    f'Gasto_folio_{gasto.id}.pdf',
+                    archivo_gasto,
+                    'application/pdf'
+                )
+
+                if pago.comprobante_pago:
+
+                    with pago.comprobante_pago.open('rb') as archivo:
+
+                        email.attach(
+                            'Pago.pdf',
+                            archivo.read(),
+                            'application/pdf',
+                        )
+
+                email.send()
+
+            except Exception:
+
+                logger.exception(
+                    "Pago registrado, pero falló la notificación. "
+                    "Gasto=%s | Pago=%s",
+                    gasto.id,
+                    pago.id,
+                )
+
+                messages.warning(
+                    request,
+                    "El pago fue registrado correctamente, "
+                    "pero no fue posible enviar la notificación "
+                    "por correo electrónico."
+                )
+
+            messages.success(
+                request,
+                f'Gracias por registrar tu pago, '
+                f'{usuario.staff.staff.first_name}'
+            )
+
+            return redirect('pago-gastos-autorizados')
         if "cerrar_sin_pago" in request.POST:
             print('Está entrando')
             gasto.comentario_cierre = request.POST.get('comentario_cierre')
