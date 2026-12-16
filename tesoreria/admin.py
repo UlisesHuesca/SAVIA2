@@ -34,7 +34,7 @@ class FacturasAdmin(admin.ModelAdmin):
 class ComplementosAdmin(admin.ModelAdmin):
     search_fields = ['id','uuid','facturas__uuid']
     raw_id_fields = ('facturas','subido_por','validado_por')
-    list_display = ('id','complemento_pdf')
+    list_display = ('id','complemento_pdf','hecho')
 
 class TipoPagoAdmin(admin.ModelAdmin):
     search_fields = ['nombre']
