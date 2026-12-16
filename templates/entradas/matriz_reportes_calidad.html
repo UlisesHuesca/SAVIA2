@@ -2,136 +2,432 @@
 {% load crispy_forms_tags %}
 {% load static %}
 {% load widget_tweaks %}
+
 <html>
 <head>
+    <style>
+        .sv-input-group .from-floating-group > select.form-control,
+        .sv-input-group .from-floating-group > select.form-select{
+            height: 100% !important;
+            padding-top: 1.05rem !important;
+            padding-bottom: 0.1rem !important;
+            line-height: 1.2 !important;
+            font-size: 0.95rem;
+            background-position: right 0.75rem center;
+            background-size: 14px 10px;
+        }
+
+        .sv-input-group .form-floating-group > label {
+            padding-top: 0.2rem;
+            padding-bottom: 0.1rem;
+            height: auto;
+            font-size: 0.8rem;
+            transform: scale(.85) translateY(-0.25rem) translateX(0.15rem) !important;
+            opacity: .65;
+        }
+    </style>
 {% block title %}Matriz Reportes Calidad{% endblock %}
 </head>
 <body>
 {% block content %}
-<hr>
-<hr>
-<h6>&nbsp;</h6>
-<h6>&nbsp;</h6>
-<div class = "row">
-        <div class="col-12">
-            <div class="card">
-                <div class="card-header">
-                <h5>Matriz Reportes Calidad</h5>
-                </div>
-                <div class="card-body">
-                {% csrf_token %}
-                    <form method="GET">
-                    <div class="row g-12">
-                    </div>
-                    </form>
-                    <form method=POST>
-                        {% csrf_token %}
-                        <!--<ul class="nav nav-pills">
-                            <li class="nav-item mx-2">
-                                <button type="submit" class="btn btn-outline-success" value='Reporte Excel'>
-                                    <i class="fa-solid fa-file-excel fa-2xl"></i>
-                                </button>
-                            </li>
-                        </ul>-->
-                    </form>
-                </div>
-            </div>
-        </div>
-</div>
-    <!-- Aquí terminan el encabezado de los filtros -->
-
-<!-- Esta es la zona donde se crean los mensajes excitantes con sweet alert -->
-<div class="row my-4">
-    <div class="col-md-4">
-    <script src="//cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<main class="sv-page sv-page-with-navbar">
+    <div class="d-none">
+        <script src="//cdn.jsdelivr.net/npm/sweetalert2@11"></script>
         {% if messages %}
             {% for message in messages %}
                 {% if message.tags == "error" %}
                 <script>
                 Swal.fire({
-                    "title":"Error",
-                    "text":"{{message}}",
-                    "icon":"error",
-                })
+                    title: "Error",
+                    text: "{{ message|escapejs }}",
+                    icon: "error"
+                });
                 </script>
                 {% else %}
                 <script>
                 Swal.fire({
-                    "title":"Excelente",
-                    "text":"{{message}}",
-                    "icon":"success",
-                })
+                    title: "Excelente",
+                    text: "{{ message|escapejs }}",
+                    icon: "success"
+                });
                 </script>
                 {% endif %}
             {% endfor %}
         {% endif %}
     </div>
-</div>
 
-<div class = "row mt-2">
-    <div class="col-md-12">
-        <table class="table bg-white">
-            <thead class="text-black" style="background-color: #F5F5F5;">
-                <tr>
-                    <th scope="col">Compra</th>
-                    <th scope="col">Proveedor</th>
-                    <th scope="col">Descripción de Producto</th>
-                    <th scope="col">Proyecto</th>
-                    <th scope="col">Subproyecto</th>
-                    <th scope="col">Fecha Entrada</th>
-                    <th scope="col">Reporte</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for reporte in reportes %}
-                <tr>
-                    <td scope="col">{{reporte.articulo.articulo_comprado.oc.folio}}</th>
-                    <td scope="col">{{reporte.articulo.articulo_comprado.oc.proveedor}}</td>
-                    <td scope="col">{{reporte.articulo.articulo_comprado.producto.producto.articulos.producto.producto.codigo}} | {{reporte.articulo.articulo_comprado.producto.producto.articulos.producto.producto.nombre}}</td>
-                    <td>{{reporte.articulo.articulo_comprado.producto.producto.articulos.orden.proyecto.nombre}}</td>
-                    <td>{{reporte.articulo.articulo_comprado.producto.producto.articulos.orden.subproyecto.nombre}}</td>
-                    <td>{{reporte.articulo.entrada.entrada_date}} </td>
-                    <td>
-                        <a class="btn btn-outline-danger btn-block mx-auto" href="{% url 'pdf_reporte_calidad' reporte.id %}" target="_blank">
-                            <i class="fa-solid fa-file-pdf"></i>
-                        </a>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
+    <header class="sv-page-header">
+        <div>
+            <span class="sv-page-eyebrow">Calidad</span>
+            <h1 class="sv-page-title">Matriz Reportes Calidad</h1>
+            <p class="sv-page-subtitle">Consulta los reportes de calidad generados por compra, proveedor, proyecto y subproyecto.</p>
+        </div>
+    </header>
+
+    <section class="sv-card">
+        <div class="sv-card-header">
+            <div>
+                <span class="sv-card-kicker">Búsqueda</span>
+                <h2 class="sv-card-title"><i class="fa-solid fa-filter"></i> Filtro de reportes</h2>
+            </div>
+        </div>
+
+        <div class="sv-card-body">
+            <form method="GET" id="filtrosReportes" class="sv-filter-grid sv-filter-grid-4">
+                <div class="sv-input-group input-group">
+                    <span class="input-group-text"><i class="fa-solid fa-hashtag"></i></span>
+                    <div class="form-floating form-floating-group flex-grow-1">
+                        <input type="text" id="filtroCompra" class="form-control" placeholder="Compra (ID / Folio OC)">
+                        <label for="filtroCompra">Compra (ID / Folio OC)</label>
+                    </div>
+                </div>
+
+                <div class="sv-input-group input-group">
+                    <span class="input-group-text"><i class="fa-solid fa-truck"></i></span>
+                    <div class="form-floating form-floating-group flex-grow-1">
+                        <select id="filtroProveedor" class="form-control form-select">
+                            <option value="">Todos</option>
+                        </select>
+                        <label for="filtroProveedor">Proveedor</label>
+                    </div>
+                </div>
+
+                <div class="sv-input-group input-group">
+                    <span class="input-group-text"><i class="fa-solid fa-diagram-project"></i></span>
+                    <div class="form-floating form-floating-group flex-grow-1">
+                        <select id="filtroProyecto" class="form-control form-select">
+                            <option value="">Todos</option>
+                        </select>
+                        <label for="filtroProyecto">Proyecto</label>
+                    </div>
+                </div>
+
+                <div class="sv-input-group input-group">
+                    <span class="input-group-text"><i class="fa-solid fa-sitemap"></i></span>
+                    <div class="form-floating form-floating-group flex-grow-1">
+                        <select id="filtroSubproyecto" class="form-control form-select">
+                            <option value="">Todos</option>
+                        </select>
+                        <label for="filtroSubproyecto">Subproyecto</label>
+                    </div>
+                </div>
+
+                <div class="sv-actions d-flex gap-2">
+                    <button class="sv-btn sv-btn-primary" type="submit">
+                        <i class="fa-solid fa-magnifying-glass"></i>
+                        Buscar
+                    </button>
+                    <button type="button" id="btnLimpiarFiltros" class="sv-btn sv-btn-outline">
+                        <i class="fa-solid fa-eraser"></i>
+                        Limpiar
+                    </button>
+                </div>
+            </form>
+        </div>
+    </section>
+
+    <section class="sv-card">
+        <div class="sv-card-header">
+            <div>
+                <span class="sv-card-kicker">Resultados</span>
+                <h2 class="sv-card-title"><i class="fa-solid fa-list-check"></i> Reportes registrados</h2>
+            </div>
+            <span class="sv-badge sv-badge-neutral" id="contadorReportes">{{ reportes|length }} registros</span>
+        </div>
+
+        <div class="sv-table-wrap">
+            <table id="tablaReportes" class="sv-table sv-table-xwide">
+                <thead>
+                    <tr>
+                        <th>Compra</th>
+                        <th>Proveedor</th>
+                        <th>Descripción de Producto</th>
+                        <th>Proyecto</th>
+                        <th>Subproyecto</th>
+                        <th>Fecha Entrada</th>
+                        <th class="text-center">Reporte</th>
+                    </tr>
+                </thead>
+                <tbody id="tbodyReportes">
+                    {% for reporte in reportes %}
+                    <tr
+                        data-compra="{{ reporte.articulo.articulo_comprado.oc.folio|default:'' }}"
+                        data-proveedor="{{ reporte.articulo.articulo_comprado.oc.proveedor|default:'' }}"
+                        data-proyecto="{{ reporte.articulo.articulo_comprado.producto.producto.articulos.orden.proyecto.nombre|default:'' }}"
+                        data-subproyecto="{{ reporte.articulo.articulo_comprado.producto.producto.articulos.orden.subproyecto.nombre|default:'' }}"
+                    >
+                        <td>
+                            <span class="sv-folio">{{ reporte.articulo.articulo_comprado.oc.folio }}</span>
+                        </td>
+                        <td>
+                            <span class="sv-cell-title">{{ reporte.articulo.articulo_comprado.oc.proveedor }}</span>
+                        </td>
+                        <td>
+                            {{ reporte.articulo.articulo_comprado.producto.producto.articulos.producto.producto.codigo }} | {{ reporte.articulo.articulo_comprado.producto.producto.articulos.producto.producto.nombre }}
+                        </td>
+                        <td>
+                            <span class="sv-cell-title">{{ reporte.articulo.articulo_comprado.producto.producto.articulos.orden.proyecto.nombre }}</span>
+                        </td>
+                        <td>{{ reporte.articulo.articulo_comprado.producto.producto.articulos.orden.subproyecto.nombre }}</td>
+                        <td class="text-nowrap">{{ reporte.articulo.entrada.entrada_date }}</td>
+                        <td class="text-center">
+                            <a class="sv-btn sv-btn-icon sv-btn-primary" href="{% url 'pdf_reporte_calidad' reporte.id %}" target="_blank" title="Ver reporte PDF">
+                                <i class="fa-solid fa-file-pdf"></i>
+                            </a>
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="7" class="sv-empty">No se encontraron reportes con los filtros seleccionados.</td>
+                    </tr>
+                    {% endfor %}
+                    <tr id="filaSinResultados" class="d-none">
+                        <td colspan="7" class="sv-empty">No se encontraron reportes con los filtros seleccionados.</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <nav id="navPaginacionReportes" class="sv-pagination-wrap" aria-label="Paginación de reportes" style="display: none;">
+            <ul id="paginacionReportes" class="pagination sv-pagination justify-content-center mb-0"></ul>
+        </nav>
+    </section>
+
+    <!-- Modal -->
+    <div class="modal fade" id="dialog" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered" id="document" role="document" hx-target="this"></div>
     </div>
-</div>
-
-<!--Este es el modal-->
-<div class="modal fade" id ="dialog" tabindex="-1" role="dialog">
-    <div class="modal-dialog modal-lg" id="document" role="document" hx-target="this">
-
-    </div>
-</div>
+</main>
 
 <script src="https://code.jquery.com/jquery-3.6.0.min.js" integrity="sha256-/xUj+3OJU5yExlq6GSYGSHk7tPXikynS7ogEvDej/m4=" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
 <script>
 var dataSpyList = [].slice.call(document.querySelectorAll('[data-bs-spy="scroll"]'))
 dataSpyList.forEach(function (dataSpyEl) {
-  bootstrap.ScrollSpy.getInstance(dataSpyEl)
-    .refresh()
+    if (bootstrap.ScrollSpy.getInstance(dataSpyEl)) {
+        bootstrap.ScrollSpy.getInstance(dataSpyEl).refresh()
+    }
 });
+
 ;(function(){
-    const modal = new bootstrap.Modal(document.getElementById('dialog'))
+    const dialogEl = document.getElementById('dialog');
+    if (!dialogEl || typeof bootstrap === 'undefined') return;
+    const modal = new bootstrap.Modal(dialogEl);
+    if (typeof htmx !== 'undefined') {
+        htmx.on('htmx:beforeSwap',(e)=>{
+            if (e.detail.target.id === "document" && !e.detail.xhr.response)
+                modal.hide();
+        });
+    }
+})();
 
-    htmx.on('htmx:beforeSwap',(e)=>{
-        if (e.detail.target.id === "document" && !e.detail.xhr.response)
-        modal.hide()
-    })
-})()
-var myModal = document.getElementById('dialog')
+var myModal = document.getElementById('dialog');
+if (myModal) {
+    myModal.addEventListener('hidden.bs.modal', function (event) {
+        location.reload();
+    });
+}
 
-myModal.addEventListener('hidden.bs.modal', function (event) {
-  location.reload();
-})
 
+document.addEventListener("DOMContentLoaded", function () {
+    const FILAS_POR_PAGINA = 10;
+    const tbody = document.getElementById('tbodyReportes');
+    const contenedor = document.getElementById('paginacionReportes');
+    const navPaginacion = document.getElementById('navPaginacionReportes');
+    const formFiltros = document.getElementById('filtrosReportes');
+    const filtroCompra = document.getElementById('filtroCompra');
+    const filtroProveedor = document.getElementById('filtroProveedor');
+    const filtroProyecto = document.getElementById('filtroProyecto');
+    const filtroSubproyecto = document.getElementById('filtroSubproyecto');
+    const btnLimpiar = document.getElementById('btnLimpiarFiltros');
+    const contadorReportes = document.getElementById('contadorReportes');
+    const filaSinResultados = document.getElementById('filaSinResultados');
+
+    if (!tbody || !contenedor) return;
+
+    const todasLasFilas = Array.from(tbody.querySelectorAll('tr')).filter(
+        tr => !tr.id || tr.id !== 'filaSinResultados'
+    ).filter(tr => tr.dataset.compra !== undefined);
+
+    if (todasLasFilas.length === 0) return;
+
+    let filasFiltradas = [...todasLasFilas];
+    let paginaActual = 1;
+
+    function poblarSelect(select, atributo) {
+        if (!select) return;
+        const valores = new Set();
+        todasLasFilas.forEach(fila => {
+            const val = (fila.dataset[atributo] || '').trim();
+            if (val) valores.add(val);
+        });
+        const ordenados = Array.from(valores).sort((a, b) => a.localeCompare(b, 'es'));
+        select.innerHTML = '<option value="">Todos</option>';
+        ordenados.forEach(val => {
+            const opt = document.createElement('option');
+            opt.value = val;
+            opt.textContent = val;
+            select.appendChild(opt);
+        });
+    }
+
+    poblarSelect(filtroProveedor, 'proveedor');
+    poblarSelect(filtroProyecto, 'proyecto');
+    poblarSelect(filtroSubproyecto, 'subproyecto');
+
+    function normalizarCompra(str) {
+        return (str || '').toString().toLowerCase().replace(/[,\s]/g, '');
+    }
+
+    function actualizarContador() {
+        if (!contadorReportes) return;
+        const n = filasFiltradas.length;
+        contadorReportes.textContent = `${n} ${n === 1 ? 'registro' : 'registros'}`;
+    }
+
+    function aplicarFiltros() {
+        const textoCompra = normalizarCompra(filtroCompra ? filtroCompra.value : '');
+        const prov = filtroProveedor ? filtroProveedor.value.trim() : '';
+        const proy = filtroProyecto ? filtroProyecto.value.trim() : '';
+        const subproy = filtroSubproyecto ? filtroSubproyecto.value.trim() : '';
+
+        filasFiltradas = todasLasFilas.filter(fila => {
+            const cCompra = normalizarCompra(fila.dataset.compra);
+            const cProv = (fila.dataset.proveedor || '').trim();
+            const cProy = (fila.dataset.proyecto || '').trim();
+            const cSubproy = (fila.dataset.subproyecto || '').trim();
+
+            if (textoCompra && !cCompra.includes(textoCompra)) return false;
+            if (prov && cProv !== prov) return false;
+            if (proy && cProy !== proy) return false;
+            if (subproy && cSubproy !== subproy) return false;
+            return true;
+        });
+
+        paginaActual = 1;
+        actualizarContador();
+        renderPagina(1);
+    }
+
+    function renderPagina(pagina) {
+        const totalPaginas = Math.ceil(filasFiltradas.length / FILAS_POR_PAGINA);
+
+        todasLasFilas.forEach(f => f.style.display = 'none');
+
+        if (filasFiltradas.length === 0) {
+            if (filaSinResultados) filaSinResultados.classList.remove('d-none');
+            if (navPaginacion) navPaginacion.style.display = 'none';
+            contenedor.innerHTML = '';
+            return;
+        }
+
+        if (filaSinResultados) filaSinResultados.classList.add('d-none');
+
+        paginaActual = Math.min(Math.max(1, pagina), Math.max(1, totalPaginas));
+        const inicio = (paginaActual - 1) * FILAS_POR_PAGINA;
+        const fin = inicio + FILAS_POR_PAGINA;
+
+        filasFiltradas.slice(inicio, fin).forEach(fila => {
+            fila.style.display = '';
+        });
+
+        if (totalPaginas > 1) {
+            if (navPaginacion) navPaginacion.style.display = '';
+            renderBotones(totalPaginas);
+        } else {
+            contenedor.innerHTML = '';
+            if (navPaginacion) navPaginacion.style.display = 'none';
+        }
+    }
+
+    function renderBotones(totalPaginas) {
+        contenedor.innerHTML = '';
+
+        if (paginaActual > 1) {
+            const first = document.createElement('li');
+            first.className = 'page-item';
+            first.innerHTML = '<a class="page-link" href="#" aria-label="Primera página"><i class="fa-solid fa-angles-left"></i></a>';
+            first.addEventListener('click', (e) => {
+                e.preventDefault();
+                renderPagina(1);
+            });
+            contenedor.appendChild(first);
+
+            const prev = document.createElement('li');
+            prev.className = 'page-item';
+            prev.innerHTML = '<a class="page-link" href="#" aria-label="Página anterior"><i class="fa-solid fa-angle-left"></i></a>';
+            prev.addEventListener('click', (e) => {
+                e.preventDefault();
+                if (paginaActual > 1) renderPagina(paginaActual - 1);
+            });
+            contenedor.appendChild(prev);
+        }
+
+        for (let i = 1; i <= totalPaginas; i++) {
+            if (i === paginaActual) {
+                const li = document.createElement('li');
+                li.className = 'page-item active';
+                li.setAttribute('aria-current', 'page');
+                li.innerHTML = `<span class="page-link">${i}</span>`;
+                contenedor.appendChild(li);
+            } else if (i >= paginaActual - 2 && i <= paginaActual + 2) {
+                const li = document.createElement('li');
+                li.className = 'page-item';
+                li.innerHTML = `<a class="page-link" href="#">${i}</a>`;
+                li.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    renderPagina(i);
+                });
+                contenedor.appendChild(li);
+            }
+        }
+
+        if (paginaActual < totalPaginas) {
+            const next = document.createElement('li');
+            next.className = 'page-item';
+            next.innerHTML = '<a class="page-link" href="#" aria-label="Página siguiente"><i class="fa-solid fa-chevron-right"></i></a>';
+            next.addEventListener('click', (e) => {
+                e.preventDefault();
+                if (paginaActual < totalPaginas) renderPagina(paginaActual + 1);
+            });
+            contenedor.appendChild(next);
+
+            const last = document.createElement('li');
+            last.className = 'page-item';
+            last.innerHTML = '<a class="page-link" href="#" aria-label="Última página"><i class="fa-solid fa-angles-right"></i></a>';
+            last.addEventListener('click', (e) => {
+                e.preventDefault();
+                renderPagina(totalPaginas);
+            });
+            contenedor.appendChild(last);
+        }
+    }
+
+    if (filtroCompra) filtroCompra.addEventListener('input', aplicarFiltros);
+    if (filtroProveedor) filtroProveedor.addEventListener('change', aplicarFiltros);
+    if (filtroProyecto) filtroProyecto.addEventListener('change', aplicarFiltros);
+    if (filtroSubproyecto) filtroSubproyecto.addEventListener('change', aplicarFiltros);
+
+    if (formFiltros) {
+        formFiltros.addEventListener('submit', function (e) {
+            e.preventDefault();
+            aplicarFiltros();
+        });
+    }
+
+    if (btnLimpiar) {
+        btnLimpiar.addEventListener('click', function () {
+            if (filtroCompra) filtroCompra.value = '';
+            if (filtroProveedor) filtroProveedor.value = '';
+            if (filtroProyecto) filtroProyecto.value = '';
+            if (filtroSubproyecto) filtroSubproyecto.value = '';
+            aplicarFiltros();
+        });
+    }
+
+    actualizarContador();
+    renderPagina(1);
+});
 </script>
 {% endblock %}
 </body>

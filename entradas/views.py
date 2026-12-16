@@ -14,6 +14,7 @@ from django.template.loader import render_to_string
 from django.urls import reverse
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
+from compras.utils import usuario_puede_eliminar_evidencia
 from utils.email_theme import obtener_tema_correo
 from compras.models import Compra, ArticuloComprado, Evidencia, CategoriaEvidencia
 from compras.forms import EvidenciaForm
@@ -1144,8 +1145,13 @@ def reporte_calidad(request, pk):
     perfil = Profile.objects.get(id = pk_perfil)
     articulo_entrada = EntradaArticulo.objects.get(id = pk)
     form = Reporte_CalidadForm()
-    evidencias = Evidencia.objects.filter(oc = articulo_entrada.entrada.oc)
-    
+    # evidencias = Evidencia.objects.filter(oc = articulo_entrada.entrada.oc)
+    evidencias = list(Evidencia.objects.filter(oc = articulo_entrada.entrada.oc))
+
+    for ev in evidencias:
+        ev.puede_eliminar = usuario_puede_eliminar_evidencia(perfil,ev)
+
+
     categoria_calidad = get_object_or_404(CategoriaEvidencia, nombre="Calidad", activo=True)
     
     form_evidencia = EvidenciaForm()

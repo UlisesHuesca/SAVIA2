@@ -11,6 +11,39 @@ CAMPOS_COMERCIALES_OC = {
     #'tipo_de_cambio': 'Tipo de cambio',
 }
 
+PERFILES_ELIMINAR_EVIDENCIA_CALIDAD = {
+    'calidad',
+    'coordinador_calidad'
+}
+
+PERFILES_ELIMINAR_EVIDENCIA_ADMIN = {
+    'tesoreria',
+    'tesoreria_documentos'
+}
+
+NOMBRE_CATEGORIA_CALIDAD = 'calidad'
+
+def _normalizar(valor):
+    if not valor:
+        return ''
+    return str(valor).strip().lower()
+
+def es_categoria_calidad(categoria):
+    if not categoria:
+        return False
+    return _normalizar(categoria.nombre) == NOMBRE_CATEGORIA_CALIDAD
+
+def usuario_puede_eliminar_evidencia(perfil, evidencia):
+    if not perfil or not getattr(perfil, 'tipo', None):
+        return False
+    if not evidencia or not getattr(evidencia, 'categoria', None):
+        return False
+
+    tipo_nombre = _normalizar(perfil.tipo.nombre)
+
+    if es_categoria_calidad(evidencia.categoria):
+        return tipo_nombre in PERFILES_ELIMINAR_EVIDENCIA_CALIDAD
+    return tipo_nombre in PERFILES_ELIMINAR_EVIDENCIA_ADMIN
 
 def costo_total_historico(historico):
 

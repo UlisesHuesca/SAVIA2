@@ -20,6 +20,7 @@ from dashboard.models import Inventario, Product
 from requisiciones.views import get_image_base64
 from compras.models import CategoriaEvidencia
 from compras.forms import EvidenciaForm
+from compras.utils import usuario_puede_eliminar_evidencia
 from tesoreria.models import Cuenta, Pago, Facturas
 from .models import Solicitud_Viatico, Concepto_Viatico, Viaticos_Factura, Puntos_Intermedios
 from .forms import Solicitud_ViaticoForm, Concepto_ViaticoForm, Pago_Viatico_Form, Viaticos_Factura_Form, Puntos_Intermedios_Form, UploadFileForm, Cancelacion_viatico_Form, Solicitud_Viatico_Tipo_Form
@@ -1337,8 +1338,12 @@ def matriz_facturas_viaticos(request, pk):
     #print('Fecha actual:', date.today())
     fuera_de_tiempo = date.today() > fecha_limite
 
-    evidencias = (viatico.evidencias.filter(hecho=True, categoria__nombre="Soporte Administrativo").select_related('categoria', 'subido_por').order_by('-uploaded', '-id'))
-    
+    # evidencias = (viatico.evidencias.filter(hecho=True, categoria__nombre="Soporte Administrativo").select_related('categoria', 'subido_por').order_by('-uploaded', '-id'))
+    evidencias = list(viatico.evidencias.filter(hecho=True, categoria__nombre="Soporte Administrativo").select_related('categoria', 'subido_por').order_by('-uploaded', '-id'))
+
+    for ev in evidencias:
+        ev.puede_eliminar = usuario_puede_eliminar_evidencia(perfil, ev)
+
     #categorias_evidencia = (CategoriaEvidencia.objects.filter(activo=True, nombre="Soporte Administrativo").order_by('nombre'))
     
     categoria_soporte = get_object_or_404(
