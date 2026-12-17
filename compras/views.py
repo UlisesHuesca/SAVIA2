@@ -797,6 +797,35 @@ def mostrar_comparativo(request, pk):
     return render(request, 'compras/mostrar_comparativo.html',context)
 
 
+def convert_excel_autorizacion_oc1(compras,usuario):
+    compras_excel = compras.select_related(
+        'req__orden__distrito',
+        'req__orden__proyecto',
+        'req__orden__subproyecto',
+        'req__orden__operacion',
+        'req__orden__staff__staff__staff',
+        'proveedor__nombre',
+        'cond_de_pago',
+        'moneda',
+        'creada_por__staff__staff',
+        'tipo_contratacion',
+    )
+
+    articulos_excel = ArticuloComprado.objects.select_related(
+        'producto__producto__articulos__producto__producto'
+    )
+    
+    pagos_excel = Pago.objects.filter(hecho=True).order_by('pagado_date')
+    compras_excel = compras_excel.prefetch_related(
+        Prefetch('articulocomprado_set', queryset=articulos_excel, to_attr='articulos_excel'),
+        Prefetch('pagos', queryset=pagos_excel, to_attr='pagos_excel'),
+        'facturas',
+    )
+
+    titulo = 'Matriz_pendientes'
+    return convert_excel_matriz_compras(compras_excel, 0, 0, None, None, usuario, titulo,)
+
+
 @perfil_seleccionado_required
 @tipo_usuario_requerido('compras')
 def matriz_oc(request):
@@ -825,7 +854,6 @@ def matriz_oc(request):
 
         if start_date is not None and end_date is not None:
 
-            # Requisiciones aprobadas
             approved_requis = Requis.objects.filter(approved_at__gte=start_date, approved_at__lte=end_date, autorizar=True)
 
             if not (usuario.tipo.proveedores or usuario.tipo.nombre == "VIS_ADQ"):
@@ -833,7 +861,6 @@ def matriz_oc(request):
 
             num_approved_requis = approved_requis.count()
 
-            # Requisiciones atendidas
             num_requis_atendidas = (
                 Compra.objects.filter(created_at__gte=start_date, created_at__lte=end_date, req__colocada=True, req_id__in=approved_requis.values('id'),
                                       req__orden__distrito=usuario.distritos)
@@ -842,7 +869,6 @@ def matriz_oc(request):
                 .count()
             )
 
-        # Exportación: relaciones cargadas anticipadamente
         compras_excel = compras.select_related(
             'req__orden__distrito',
             'req__orden__proyecto',
@@ -865,7 +891,8 @@ def matriz_oc(request):
         compras_excel = compras_excel.prefetch_related(Prefetch('articulocomprado_set', queryset=articulos_excel, to_attr='articulos_excel'),
                                                        Prefetch('pagos', queryset=pagos_excel,to_attr='pagos_excel'),'facturas')
 
-        return convert_excel_matriz_compras(compras_excel, num_requis_atendidas, num_approved_requis, start_date, end_date, usuario)
+        titulo = 'Matriz_compras'
+        return convert_excel_matriz_compras(compras_excel, num_requis_atendidas, num_approved_requis, start_date, end_date, usuario, titulo)
 
     # =====================================================
     # 5. CONSULTAS ESPECÍFICAS DE LA MATRIZ HTML
@@ -1233,6 +1260,9 @@ def autorizacion_oc1(request):
     else:
         compras = Compra.objects.none()
     #compras = Compra.objects.filter(complete=True, autorizado1= None).order_by('-folio')
+    if request.method == 'POST' and 'btnExcel' in request.POST:
+        return convert_excel_autorizacion_oc1(compras,usuario)
+    
     myfilter = CompraFilter(request.GET, queryset=compras)
     compras = myfilter.qs
     form = Compra_ComentarioForm()
@@ -4902,14 +4932,14 @@ def wrap_text_to_fit(text, width, style):
 
 
 
-def convert_excel_matriz_compras(compras, num_requis_atendidas, num_approved_requis, start_date, end_date, usuario):
+def convert_excel_matriz_compras(compras, num_requis_atendidas, num_approved_requis, start_date, end_date, usuario, titulo):
     print('conteo compras:', compras.count())
     # Crea un objeto BytesIO para guardar el archivo Excel
     output = BytesIO()
 
     # Crea un libro de trabajo y añade una hoja
     workbook = xlsxwriter.Workbook(output, {'in_memory': True})
-    worksheet = workbook.add_worksheet("Matriz_Compras")
+    worksheet = workbook.add_worksheet(titulo)
 
     es_yerod = (
         usuario.distritos
@@ -5125,7 +5155,7 @@ def convert_excel_matriz_compras(compras, num_requis_atendidas, num_approved_req
         output.read(), 
         content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         )
-    response['Content-Disposition'] = f'attachment; filename=Matriz_compras_{dt.date.today()}.xlsx'
+    response['Content-Disposition'] = f'attachment; filename={titulo}_{dt.date.today()}.xlsx'
       # Establecer una cookie para indicar que la descarga ha iniciado
     response.set_cookie('descarga_iniciada', 'true', max_age=3)  # La cookie expira en 20 segundos
     output.close()
