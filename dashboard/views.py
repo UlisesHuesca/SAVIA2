@@ -4730,11 +4730,11 @@ def reporte_vencimientos_excel(request):
         "Proveedor ID",
         "Razón social",
         "Distrito",
-        "Vencimiento proveedor (dirección)",
+        "Vencimiento",
         "CSF (vencimiento)",
         "Comprobante domicilio (vencimiento)",
         "Opinión cumplimiento (vencimiento)",
-        "Calificación (vencimiento)",
+        # "Calificación (vencimiento)",
         "Contrato (vencimiento)",
     ]
 
@@ -4798,8 +4798,8 @@ def reporte_vencimientos_excel(request):
             write_date(4, v_csf)
             write_date(5, v_comp)
             write_date(6, v_opin)
-            write_date(7, v_cal)
-            write_date(8, v_con)
+            # write_date(7, v_cal)
+            write_date(7, v_con)
             continue
 
         # 1 fila por dirección/distrito
@@ -4829,8 +4829,8 @@ def reporte_vencimientos_excel(request):
             write_date(4, v_csf)
             write_date(5, v_comp)
             write_date(6, v_opin)
-            write_date(7, v_cal)
-            write_date(8, v_con)
+            # write_date(7, v_cal)
+            write_date(7, v_con)
 
     workbook.close()
     output.seek(0)
