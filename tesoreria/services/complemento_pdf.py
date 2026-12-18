@@ -37,21 +37,21 @@ class _FacturaParaPDF:
         return self._archivo_xml
 
 
-def generar_pdf_complemento(complemento, force=False):
+def generar_pdf_complemento(complemento, force=False, save=True):
 
     if not complemento.complemento_xml:
-        return False
+        return False if save else None
 
-    if complemento.complemento_pdf and not force:
+    if save and complemento.complemento_pdf and not force:
         return False
 
     try:
         ruta_xml = complemento.complemento_xml.path
     except (ValueError, NotImplementedError, AttributeError):
-        return False
+        return False if save else None
 
     if not os.path.exists(ruta_xml):
-        return False
+        return False if save else None
 
     from boveda_xml.views import cfdi_pdf_pago
 
@@ -63,7 +63,11 @@ def generar_pdf_complemento(complemento, force=False):
             'No se pudo generar el PDF del complemento %s',
             complemento.pk,
         )
-        return False
+        return False if save else None
+
+    if not save:
+        buffer.seek(0)
+        return buffer
 
     base = os.path.splitext(os.path.basename(complemento.complemento_xml.name))[0]
     nombre_pdf = f'{base}.pdf'

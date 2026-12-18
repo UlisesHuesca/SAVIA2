@@ -130,10 +130,44 @@ def compras_por_pagar(request):
     usuario = Profile.objects.get(id = pk_profile)
     almacenes_distritos = set(usuario.almacen.values_list('distrito__id', flat=True))
     tipos_prioridad = TipoPrioridad.objects.all()
+    compras = Compra.objects.none()
     if usuario.tipo.cuentas_por_pagar:
-        compras = Compra.objects.filter(autorizado2=True, para_pago = False, pagada=False, regresar_oc = False, cerrar_sin_pago_completo = False, req__orden__distrito__in = almacenes_distritos).order_by('-folio')
-          
-    
+        facturas_oc = Facturas.objects.filter(
+            oc=OuterRef('pk'),
+            hecho=True,
+        )
+        facturas_oc_pendientes = facturas_oc.exclude(autorizada=True)
+
+        compras = (
+            Compra.objects.filter(
+                autorizado2=True,
+                para_pago=False,
+                pagada=False,
+                regresar_oc=False,
+                cerrar_sin_pago_completo=False,
+                req__orden__distrito__in=almacenes_distritos,
+            )
+            .annotate(
+                tiene_facturas_oc=Exists(facturas_oc),
+                pendientes_oc=Exists(facturas_oc_pendientes),
+            )
+            .annotate(
+                estado_facturas=Case(
+                    When(
+                        tiene_facturas_oc=False,
+                        then=Value('sin_facturas'),
+                    ),
+                    When(
+                        pendientes_oc=False,
+                        then=Value('todas_autorizadas'),
+                    ),
+                    default=Value('pendientes'),
+                    output_field=CharField(),
+                )
+            )
+            .order_by('-folio')
+        )
+        
     
     #compras = Compra.objects.filter(autorizado2=True, pagada=False).order_by('-folio')
     myfilter = CompraFilter(request.GET, queryset=compras)
@@ -3864,7 +3898,7 @@ def complemento_nuevo(request, pk):
 
                             complemento_final.facturas.set(facturas_relacionadas)
                             complementos_registrados.append(uuid_complemento)
-                            generar_pdf_complemento(complemento_final)
+                            # generar_pdf_complemento(complemento_final)
 
 
                           
@@ -3882,11 +3916,11 @@ def complemento_nuevo(request, pk):
                     else:
                         pdf_sin_complemento.append(archivo_pdf.name)  # 📌 Registrar PDFs sin complemento
 
-                if (complemento_final and complemento_final.complemento_xml and not complemento_final.complemento_pdf):
-                    if generar_pdf_complemento(complemento_final):
-                        complementos_registrados.append(
-                            f"PDF generado automaticamente: {complemento_final.uuid}"
-                        )
+                # if (complemento_final and complemento_final.complemento_xml and not complemento_final.complemento_pdf):
+                #     if generar_pdf_complemento(complemento_final):
+                #         complementos_registrados.append(
+                #             f"PDF generado automaticamente: {complemento_final.uuid}"
+                #         )
 
 
             # Generar mensajes para el usuario
@@ -8552,3 +8586,20 @@ def aplicar_credito(request, pk, credito_id):
 def rechazar_ajuste_proveedor(request, pk):
 
     return redirect('matriz-ajustes-proveedor')
+
+
+@perfil_seleccionado_required
+def ver_complemento_pdf(request, pk):
+    complemento = get_object_or_404(Complemento_Pago, id=pk)
+
+    buffer = generar_pdf_complemento(complemento, save=False)
+    if not buffer:
+        raise Http404(
+            'No fue posible generar la representación impresa del complemento.'
+        )
+
+    response = FileResponse(buffer, content_type='application/pdf')
+    response['Content-Disposition'] = (
+        f'inline; filename="complemento_{complemento.id}.pdf"'
+    )
+    return response
