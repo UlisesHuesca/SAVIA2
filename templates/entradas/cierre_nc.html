@@ -1,4 +1,3 @@
-
 {% extends 'partials/base.html' %}
 {% load static %}
 {% load widget_tweaks %}
@@ -20,7 +19,11 @@
                     <i class="fas fa-clipboard-check"></i>
                 </span>
 
-                Cierre de No Conformidad
+                {% if es_administrativa %}
+                    Resolución de No Conformidad
+                {% else %}
+                    Cierre de No Conformidad
+                {% endif %}
 
             </h1>
 
@@ -293,6 +296,7 @@
 
                 </div>
 
+                {% if not es_administrativa %}
                 <!-- MATERIALES AFECTADOS -->
                 <div class="sv-card">
 
@@ -382,6 +386,7 @@
                     </div>
 
                 </div>
+                {% endif %}
 
             </div>
 
@@ -404,7 +409,11 @@
                             <h5 class="sv-card-title">
 
                                 <i class="fas fa-clipboard-check"></i>
-                                Cierre de No Conformidad
+                                {% if es_administrativa %}
+                                    Resolución financiera
+                                {% else %}
+                                    Cierre de No Conformidad
+                                {% endif %}
 
                             </h5>
 
@@ -420,6 +429,175 @@
                     </div>
 
                     <div class="sv-card-body">
+
+                        {% if es_administrativa %}
+
+                            {% if ajuste_existente %}
+
+                                <!-- REGULARIZACIÓN EXISTENTE -->
+                                <div class="sv-card border-warning mb-4">
+                                    <div class="sv-card-header">
+                                        <h5 class="sv-card-title">
+                                            <i class="fa-solid fa-scale-balanced text-warning"></i>
+                                            Regularización de pago
+                                        </h5>
+                                        <span class="sv-folio">
+                                            AJ-{{ ajuste_existente.id }}
+                                        </span>
+                                    </div>
+
+                                    <div class="sv-card-body">
+
+                                        <div class="sv-summary-card mb-3">
+                                            <span class="sv-summary-icon text-warning">
+                                                <i class="fa-solid fa-dollar-sign"></i>
+                                            </span>
+                                            <div>
+                                                <span class="sv-summary-label">
+                                                    Importe solicitado
+                                                </span>
+                                                <strong class="sv-summary-value">
+                                                    ${{ ajuste_existente.monto|floatformat:4|intcomma }}
+                                                </strong>
+                                                <small class="text-muted">
+                                                    {{ nc.oc.moneda }}
+                                                </small>
+                                            </div>
+                                        </div>
+
+                                        <div class="mb-3">
+                                            <span class="sv-card-kicker">Origen</span>
+                                            <span class="sv-cell-title">
+                                                {{ ajuste_existente.get_origen_display }}
+                                            </span>
+                                        </div>
+
+                                        <div class="mb-3">
+                                            <span class="sv-card-kicker">
+                                                Motivo de la regularización
+                                            </span>
+                                            <div class="sv-bg-light border rounded p-3">
+                                                {{ ajuste_existente.motivo }}
+                                            </div>
+                                        </div>
+
+                                        <div class="mb-3">
+                                            <span class="sv-card-kicker d-block">
+                                                Estado de autorización
+                                            </span>
+
+                                            {% if ajuste_existente.estado_autorizacion == 'APROBADO' %}
+
+                                                <span class="sv-badge sv-badge-success">
+                                                    <i class="fa-solid fa-circle-check"></i>
+                                                    Autorizada
+                                                </span>
+
+                                            {% elif ajuste_existente.estado_autorizacion == 'RECHAZADO' %}
+
+                                                <span class="sv-badge sv-badge-danger">
+                                                    <i class="fa-solid fa-circle-xmark"></i>
+                                                    Rechazada
+                                                </span>
+
+                                            {% else %}
+
+                                                <span class="sv-badge sv-badge-warning">
+                                                    <i class="fa-solid fa-clock"></i>
+                                                    Pendiente de autorización
+                                                </span>
+
+                                            {% endif %}
+                                        </div>
+
+                                        {% if ajuste_existente.aprobado_por %}
+                                            <div class="mb-3">
+                                                <span class="sv-card-kicker">
+                                                    Atendida por
+                                                </span>
+                                                <span class="sv-cell-title d-block">
+                                                    {{ ajuste_existente.aprobado_por.staff.staff.get_full_name }}
+                                                </span>
+                                                <small class="text-muted">
+                                                    {{ ajuste_existente.aprobado_en|date:"d/m/Y H:i" }}
+                                                </small>
+                                            </div>
+                                        {% endif %}
+
+                                        {% if ajuste_existente.comprobante_pdf %}
+                                            <a href="{{ ajuste_existente.comprobante_pdf.url }}"
+                                               target="_blank"
+                                               rel="noopener"
+                                               class="sv-btn sv-btn-outline">
+                                                <i class="fa-solid fa-file-pdf"></i>
+                                                Consultar soporte
+                                            </a>
+                                        {% endif %}
+
+                                    </div>
+                                </div>
+
+                                {% if ajuste_existente.tipo %}
+
+                                    <div class="mb-3">
+                                        <span class="sv-card-kicker d-block">
+                                            Resolución acordada
+                                        </span>
+                                        <span class="sv-cell-title">
+                                            {{ ajuste_existente.get_tipo_display }}
+                                        </span>
+                                    </div>
+
+                                    <div class="alert alert-info mb-0">
+                                        <i class="fa-solid fa-circle-info me-1"></i>
+                                        La resolución financiera ya fue definida.
+                                        {% if ajuste_existente.estado_autorizacion == 'PENDIENTE' %}
+                                            Está pendiente la autorización de Tesorería.
+                                        {% elif ajuste_existente.estado_autorizacion == 'RECHAZADO' %}
+                                            La regularización fue rechazada.
+                                        {% endif %}
+                                    </div>
+
+                                {% elif ajuste_existente.estado_autorizacion == 'RECHAZADO' %}
+
+                                    <div class="alert alert-danger mb-0">
+                                        La regularización fue rechazada.
+                                        No es posible definir su recuperación financiera.
+                                    </div>
+
+                                {% else %}
+
+                                    <div class="mb-4">
+                                        <label class="form-label fw-bold"
+                                               for="{{ form.cierre.id_for_label }}">
+                                            Resolución acordada
+                                        </label>
+
+                                        {{ form.cierre|add_class:"form-select" }}
+                                        {{ form.cierre.errors }}
+                                    </div>
+
+                                    <div class="alert alert-info mb-0">
+                                        <i class="fa-solid fa-circle-info me-1"></i>
+                                        Selecciona la forma de recuperación acordada con el proveedor.
+                                        El importe y el soporte de la regularización no se modificarán.
+                                        {% if ajuste_existente.estado_autorizacion == 'PENDIENTE' %}
+                                            Puedes definir la resolución antes de la autorización de Tesorería.
+                                        {% endif %}
+                                    </div>
+
+                                {% endif %}
+
+                            {% else %}
+
+                                <div class="alert alert-danger mb-0">
+                                    Esta NC administrativa no tiene una regularización asociada.
+                                    Es necesario revisar los registros.
+                                </div>
+
+                            {% endif %}
+
+                        {% else %}
 
                         <!-- TIPO DE CIERRE -->
                         <div class="mb-4">
@@ -599,7 +777,8 @@
 
                         </div>
 
-           
+                        {% endif %}
+
                     </div>
 
                     <!-- BOTONES -->
@@ -615,14 +794,33 @@
 
                         </a>
 
-                        <button type="submit"
-                                id="crear"
-                                class="sv-btn sv-btn-success">
+                        {% if es_administrativa %}
 
-                            <i class="fas fa-check"></i>
-                            Cerrar No Conformidad
+                            {% if ajuste_existente and not ajuste_existente.tipo and ajuste_existente.estado_autorizacion != 'RECHAZADO' and not nc.fecha_cierre %}
 
-                        </button>
+                                <button type="submit"
+                                        id="crear"
+                                        class="sv-btn sv-btn-success">
+
+                                    <i class="fas fa-check"></i>
+                                    Definir resolución
+
+                                </button>
+
+                            {% endif %}
+
+                        {% else %}
+
+                            <button type="submit"
+                                    id="crear"
+                                    class="sv-btn sv-btn-success">
+
+                                <i class="fas fa-check"></i>
+                                Cerrar No Conformidad
+
+                            </button>
+
+                        {% endif %}
 
                     </div>
 
@@ -636,6 +834,7 @@
 
 </div>
 
+{% if not es_administrativa %}
 <script>
 
 document.addEventListener('DOMContentLoaded', function () {
@@ -725,5 +924,6 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 
 </script>
+{% endif %}
 
 {% endblock %}

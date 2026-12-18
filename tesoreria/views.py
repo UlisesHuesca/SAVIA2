@@ -45,7 +45,9 @@ from .forms import (PagoForm, Facturas_Form, Facturas_Completas_Form, Saldo_Form
 from .filters import PagoFilter, Matriz_Pago_Filter, Estado_Cuenta_Filter
 from viaticos.filters import Solicitud_Viatico_Filter
 from gastos.filters import Solicitud_Gasto_Filter
-from entradas.models import No_Conformidad, Tipo_Nc, Cierre_Nc
+from entradas.models import No_Conformidad, Tipo_Nc
+from entradas.notificaciones import notificar_nc_comprador
+from functools import partial
 from user.models import Profile
 from .utils import extraer_texto_de_pdf, encontrar_variables, extraer_texto_pdf_prop, descargar_documentos_pagos, extraer_datos_xml_carpetas
 import pytz  # Si estás utilizando pytz para manejar zonas horarias
@@ -709,7 +711,123 @@ def prellenar_formulario(request):
     
     return JsonResponse({'error': 'Invalid request'}, status=400)
 
+def notificar_pago_compra(request, compra, pago, productos_criticos):
 
+    es_savia_negro = (compra.req.orden.distrito.nombre.strip().upper() == 'YEROD')
+
+    contexto_base = obtener_tema_correo(settings.STATIC_ROOT, es_savia_negro)
+
+    nombre_solicitante = (
+        f'{compra.req.orden.staff.staff.staff.first_name} '
+        f'{compra.req.orden.staff.staff.staff.last_name}'
+    )
+
+    nombre_tesorero = (
+        f'{pago.tesorero.staff.staff.first_name} '
+        f'{pago.tesorero.staff.staff.last_name}'
+    )
+
+    nombre_creador = (
+        f'{compra.creada_por.staff.staff.first_name} '
+        f'{compra.creada_por.staff.staff.last_name}'
+    )
+
+    contexto_base.update({
+        'compra': compra,
+        'nombre_creador': nombre_creador,
+    })
+
+    # ===================================================
+    # CORREO INTERNO
+    # ===================================================
+
+    try:
+
+        contexto_pago = contexto_base.copy()
+
+        contexto_pago.update({'nombre_solicitante': nombre_solicitante, 'nombre_tesorero': nombre_tesorero,})
+
+        html_message = render_to_string('emails/compras/compra_pagada.html', contexto_pago)
+
+        email_interno = EmailMessage(
+            f'OC Pagada {compra.folio} | '
+            f'RQ: {compra.req.folio} | '
+            f'Sol: {compra.req.orden.folio}',
+            body=html_message,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            to=[compra.req.orden.staff.staff.staff.email],
+        )
+
+        email_interno.content_subtype = 'html'
+
+        email_interno.send()
+
+    except Exception as error:
+
+        logging.exception('Error enviando correo interno de pago')
+
+        messages.warning(request,'El pago fue registrado, pero no se pudo enviar el correo al solicitante.')
+
+    # ===================================================
+    # CORREO AL PROVEEDOR
+    # ===================================================
+
+    try:
+
+        contexto_proveedor = contexto_base.copy()
+
+        contexto_proveedor.update({
+            'contacto_proveedor': (
+                compra.proveedor.contacto
+                or 'representante del proveedor'
+            ),
+            'nombre_proveedor': compra.proveedor.nombre,
+            'productos_criticos': productos_criticos,
+        })
+
+        html_message = render_to_string('emails/compras/orden_compra_asignada.html', contexto_proveedor)
+
+        email_proveedor = EmailMessage(
+            f'Compra Autorizada {compra.folio} | SAVIA 2.1',
+            body=html_message,
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            to=[compra.creada_por.staff.staff.email, compra.proveedor.email,], #'ulises_huesc@hotmail.com', 
+        )
+
+        email_proveedor.content_subtype = 'html'
+
+        if not compra.entrada_completa:
+
+            email_proveedor.attach(f'OC_folio_{compra.folio}.pdf',attach_oc_pdf(request, compra.id),'application/pdf')
+
+        if not es_savia_negro:
+
+            email_proveedor.attach('Politica_antisoborno.pdf',attach_antisoborno_pdf(request),'application/pdf')
+
+            email_proveedor.attach('Aviso_de_privacidad.pdf',attach_aviso_privacidad_pdf(request),'application/pdf')
+
+            email_proveedor.attach('Codigo_de_etica.pdf', attach_codigo_etica_pdf(request), 'application/pdf')
+
+            email_proveedor.attach('Politica_de_proveedor.pdf', attach_politica_proveedor(request), 'application/pdf')
+
+        pagos = Pago.objects.filter(oc=compra, hecho=True, eliminado=False, spei_devuelto=False).exclude(tipo__nombre='ABONO')
+
+        for pago_registrado in pagos:
+
+            if not pago_registrado.comprobante_pago:
+                continue
+
+            with pago_registrado.comprobante_pago.open('rb') as archivo:
+
+                email_proveedor.attach(f'Pago_{pago_registrado.id}.pdf', archivo.read(), 'application/pdf')
+
+        email_proveedor.send()
+
+    except Exception as error:
+
+        logging.exception('Error enviando correo de pago al proveedor')
+
+        messages.warning(request,'El pago fue registrado, pero no se pudo enviar el correo al proveedor.')
 
 
 @perfil_seleccionado_required
@@ -719,6 +837,10 @@ def compras_pagos(request, pk):
     usuario = Profile.objects.get(id = pk_profile)
     compra = Compra.objects.get(id=pk)
 
+    cero = Decimal('0.00')
+    tolerancia = Decimal('0.20')
+    moneda_oc = compra.moneda.nombre
+
     if compra.pagada:
         messages.error(request, "Esta orden de compra ya está pagada. No es posible registrar nuevos pagos.")
         return redirect('compras-autorizadas')  # Ajustar al nombre real de tu URL
@@ -726,36 +848,49 @@ def compras_pagos(request, pk):
 
     productos = ArticuloComprado.objects.filter(oc=pk)
     productos_criticos = productos.filter(producto__producto__articulos__producto__producto__critico=True)
-    pagos = Pago.objects.filter(oc=compra.id, hecho=True, spei_devuelto = False, eliminado = False) #.aggregate(Sum('monto'))
+    pagos = Pago.objects.filter(oc=compra.id, hecho=True, spei_devuelto = False, eliminado = False).exclude(tipo__nombre='ABONO').select_related('cuenta__moneda')
     sub = Subproyecto.objects.get(id=compra.req.orden.subproyecto.id)
     pagos_alt = pagos
-    suma_pago = 0
-    suma_pago_usd = 0
+    suma_pago = cero
+    suma_pago_usd = cero
     
     for pago in pagos:
         
-        if pago.oc.moneda.nombre == "DOLARES":
+        if moneda_oc == "DOLARES":
             if pago.cuenta.moneda.nombre == "PESOS":
-                suma_pago = suma_pago + pago.monto
-                monto_pago_usd = pago.monto/pago.tipo_de_cambio
-                suma_pago_usd = suma_pago_usd + monto_pago_usd
-            else:
-                suma_pago = suma_pago + pago.monto * (pago.tipo_de_cambio or compra.tipo_de_cambio)
-                suma_pago_usd = suma_pago_usd + pago.monto
-        else:
-            suma_pago = suma_pago + pago.monto
+                if not pago.tipo_de_cambio or pago.tipo_de_cambio <= 0:
 
-    
+                    messages.error(request,f'El pago #{pago.id} no tiene un tipo de cambio válido.')
+
+                    return redirect('compras-autorizadas')
+                suma_pago += pago.monto
+                suma_pago_usd +=  (pago.monto/pago.tipo_de_cambio)
+            else:
+                suma_pago += pago.monto * (pago.tipo_de_cambio or compra.tipo_de_cambio)
+                suma_pago_usd += pago.monto
+        else:
+            suma_pago += pago.monto
+
+    pagos_previos = (suma_pago_usd if moneda_oc == 'DOLARES' else suma_pago)
    
-    if compra.moneda.nombre == 'PESOS':
+    if moneda_oc == 'PESOS':
         cuentas = Cuenta.objects.filter(moneda__nombre = 'PESOS')
-        remanente = compra.costo_plus_adicionales - suma_pago
-    if compra.moneda.nombre == 'DOLARES':
-        cuentas = Cuenta.objects.all()
-        remanente = compra.costo_plus_adicionales - suma_pago_usd
-    if compra.moneda.nombre == 'REAIS':
+        
+    elif moneda_oc == 'DOLARES':
+        cuentas = Cuenta.objects.filter(moneda__nombre__in=['PESOS', 'DOLARES'])
+
+        
+    elif moneda_oc == 'REAIS':
         cuentas = Cuenta.objects.filter(moneda__nombre = 'REAIS')
-        remanente = compra.costo_plus_adicionales - suma_pago
+    else:
+        cuentas = Cuenta.objects.none()
+
+    cuentas_para_select2 = [
+        {'id': cuenta.id,
+         'text': str(cuenta.cuenta) +' '+ str(cuenta.moneda), 
+         'moneda': str(cuenta.moneda),
+        } for cuenta in cuentas
+    ]
 
     # Descontar las notas de crédito aplicadas
     creditos_aplicados = list(
@@ -773,39 +908,63 @@ def compras_pagos(request, pk):
             for credito in creditos_aplicados
             if not credito.cancelado
         ),
-        Decimal('0.00')
+        cero
     )
 
-    remanente -= monto_creditos_aplicados
+
+    ajustes_administrativos = (compra.ajustes_proveedor.filter(origen='ADMINISTRATIVO', nc__tipo_nc__nombre__iexact='Administrativa', nc__completo=True).select_related('nc', 'aprobado_por'))
+
+    monto_ajustes_administrativos = (compra.monto_ajustes_administrativos)
+
+    costo_oc = compra.costo_plus_adicionales
+
+    monto_liquidado = (pagos_previos + monto_creditos_aplicados)
+
+    obligacion_bancaria = (costo_oc - monto_creditos_aplicados)
+
+    remanente = costo_oc - monto_liquidado
+
+    limite_registro_pago = (obligacion_bancaria + monto_ajustes_administrativos)
+
+    remanente_registro = max(cero, limite_registro_pago - pagos_previos)
+
+    excedente_registrado = max(cero, monto_liquidado - costo_oc)
+
+    regularizacion_habilitada = (monto_ajustes_administrativos > 0 and remanente_registro > 0)
+
+    tiene_nc_administrativa = (compra.no_conformidad.filter(tipo_nc__nombre__iexact='Administrativa').exists())
+
+    tiene_nc_operativa = (compra.no_conformidad.exclude(tipo_nc__nombre__iexact='Administrativa').exists())
+
+    puede_registrar_pago = (not tiene_nc_operativa and (not tiene_nc_administrativa or regularizacion_habilitada)
+        and (not compra.pagada or regularizacion_habilitada))
+
+    if compra.pagada and not regularizacion_habilitada:
+
+        messages.error(request,'Esta orden de compra ya está pagada y no tiene ajustes administrativos pendientes de regularizar.')
+
+        return redirect('compras-autorizadas')
 
 
-    cuentas_para_select2 = [
-        {'id': cuenta.id,
-         'text': str(cuenta.cuenta) +' '+ str(cuenta.moneda), 
-         'moneda': str(cuenta.moneda),
-        } for cuenta in cuentas]
-
-    creditos = AjusteProveedor.objects.filter(
-        tipo='SALDO_FAVOR',
-        esta_aprobado=True,
-        oc__proveedor=compra.proveedor,
-        oc__moneda=compra.moneda,
-        oc__req__orden__distrito=compra.req.orden.distrito
-    ).exclude(
-        oc=compra
-    ).select_related(
-        'oc',
-        'nc'
+    creditos = AjusteProveedor.objects.filter(tipo='SALDO_FAVOR', esta_aprobado=True, oc__proveedor=compra.proveedor, oc__moneda=compra.moneda,
+                                              oc__req__orden__distrito=compra.req.orden.distrito
+    ).exclude(oc=compra
+    ).exclude(origen='ADMINISTRATIVO'
+    ).select_related('oc','nc'
     ).order_by('id')
 
     creditos_disponibles = [
-        credito for credito in creditos
+        credito
+        for credito in creditos
         if credito.saldo_disponible > 0
     ]
 
     total_creditos_disponibles = sum(
-        credito.saldo_disponible
-        for credito in creditos_disponibles
+        (
+            credito.saldo_disponible
+            for credito in creditos_disponibles
+        ),
+        cero
     )
 
     pago, created = Pago.objects.get_or_create(tesorero = usuario, oc__req__orden__distrito = usuario.distritos, oc=compra, hecho=False)
@@ -831,224 +990,104 @@ def compras_pagos(request, pk):
     if request.method == 'POST':
         print('entra al post')
         if "envio" in request.POST:
-            print('entra a envío')
+            if not puede_registrar_pago:
+
+                messages.error(request,'La OC tiene una No Conformidad que impide el registro del pago o requiere autorización.')
+
+                return redirect(redirect_url)
             form = PagoForm(request.POST, request.FILES or None, instance = pago)
             if form.is_valid():
                 pago = form.save(commit = False)
                 pago.pagado_date =  timezone.now()
-                #pago.pagado_hora = datetime.now().time()
                 pago.hecho = True
-                #Traigo la cuenta que se capturo en el form
-                cuenta = Cuenta.objects.get(cuenta = pago.cuenta.cuenta, moneda = pago.cuenta.moneda)
-                #La utilizo para sacar la información de todos los pagos relacionados con esa cuenta y sumarlos
+                cuenta = pago.cuenta
 
-                # Actualizo el saldo de la cuenta, no es necesario actualizar el saldo de la cuenta
-                monto_actual = pago.monto
-                if compra.moneda.nombre == "PESOS":
-                    sub.gastado = sub.gastado + monto_actual
+                monto_original = pago.monto
+
+                if monto_original is None or monto_original <= 0:
+
+                    messages.error(request,'El monto del pago debe ser mayor a cero.')
+
+                    return redirect(redirect_url)
+
+                monto_actual = monto_original
+              
+                if moneda_oc == 'DOLARES':
+                    if cuenta.moneda.nombre == 'PESOS':
+                        if (not pago.tipo_de_cambio or pago.tipo_de_cambio <= 0):
+
+                            messages.error(request, 'Debes capturar un tipo de cambio válido.')
+
+                            return redirect(redirect_url)
+
+                        monto_actual = (monto_original / pago.tipo_de_cambio)
+
+                total_bancario = (pagos_previos + monto_actual)
                 
-                if compra.moneda.nombre == "DOLARES":
-                    if pago.cuenta.moneda.nombre == "PESOS": #Si la cuenta es en pesos
-                        #Estoy aca
-                        sub.gastado = sub.gastado + monto_actual * pago.tipo_de_cambio
-                        monto_actual = monto_actual/pago.tipo_de_cambio #Lo convierto a dolares
-                    
-                    if pago.cuenta.moneda.nombre == "DOLARES":
-                        tipo_de_cambio = decimal.Decimal(dof())
-                        sub.gastado = sub.gastado + monto_actual * tipo_de_cambio
-                    #actualizar la cuenta de la que se paga
-                
-                # La OC y la nota de crédito deben compararse en la misma moneda.
-                pagos_previos = suma_pago_usd if compra.moneda.nombre == "DOLARES" else suma_pago
-                total_bancario = pagos_previos + monto_actual
-                tolerancia = Decimal("0.20")
-                admite_pago, oc_liquidada = evaluar_liquidacion_pago(
-                    compra.costo_plus_adicionales,
-                    total_bancario,
-                    monto_creditos_aplicados,
-                    tolerancia,
+             
+             
+                admite_pago, oc_liquidada = (
+                    evaluar_liquidacion_pago(
+                        costo_oc,
+                        total_bancario,
+                        monto_creditos_aplicados,
+                        tolerancia,
+                        ajustes_administrativos=(
+                            monto_ajustes_administrativos
+                        )
+                    )
                 )
+                if not admite_pago:
 
-                if monto_actual <= 0:
-                    messages.error(request, f'El pago {monto_actual} debe ser mayor a 0')
+                    messages.error(request, f'El pago supera el límite autorizado de la OC. Monto permitido: {remanente_registro:,.4f} {moneda_oc}.')
+
                     return redirect(redirect_url)
-                elif admite_pago:
-                    # El crédito liquida la OC, pero no representa dinero transferido.
-                    compra.monto_pagado = total_bancario
-                    if abs(monto_actual - compra.parcial) <= tolerancia:
-                        compra.para_pago = False
-                    if oc_liquidada:
-                        compra.pagada = True
-                        compra.para_pago = False  # NUEVA LÍNEA
-                    archivo_oc = attach_oc_pdf(request, compra.id)
-                    pdf_antisoborno = attach_antisoborno_pdf(request)
-                    pdf_privacidad = attach_aviso_privacidad_pdf(request)
-                    pdf_etica = attach_codigo_etica_pdf(request)
-                    pdf_politica_proveedor = attach_politica_proveedor(request)
-                    static_path = settings.STATIC_ROOT
-                    static_path = settings.STATIC_ROOT
 
-                    es_savia_negro = bool(compra.req and compra.req.orden and compra.req.orden.distrito and compra.req.orden.distrito.nombre.strip().upper() == "Yerod")
+                parcialidad = compra.parcial or cero
 
-                    contexto_base = obtener_tema_correo(static_path, es_savia_negro,)
+                if not regularizacion_habilitada:
 
-                    nombre_solicitante = (
-                        f"{compra.req.orden.staff.staff.staff.first_name} "
-                        f"{compra.req.orden.staff.staff.staff.last_name}"
-                    )
+                    if (parcialidad > 0 and parcialidad < remanente and monto_actual > parcialidad + tolerancia):
 
-                    nombre_tesorero = (
-                        f"{pago.tesorero.staff.staff.first_name} "
-                        f"{pago.tesorero.staff.staff.last_name}"
-                    )
+                        messages.error(request,'El pago supera la parcialidad autorizada.')
 
-                    nombre_creador = (
-                        f"{compra.creada_por.staff.staff.first_name} "
-                        f"{compra.creada_por.staff.staff.last_name}"
-                    )
+                        return redirect(redirect_url)
 
-                    contexto_base.update({
-                        "compra": compra,
-                        "nombre_creador": nombre_creador,
-                    })
-
-                    # Correo interno de pago
-                    contexto_pago = contexto_base.copy()
-
-                    contexto_pago.update({
-                        "nombre_solicitante": nombre_solicitante,
-                        "nombre_tesorero": nombre_tesorero,
-                    })
-
-                    html_message = render_to_string("emails/compras/compra_pagada.html", contexto_pago,)
-
-                    try:
-                        email_interno = EmailMessage(
-                            f"OC Pagada {compra.folio}|"
-                            f"RQ: {compra.req.folio} |"
-                            f"Sol: {compra.req.orden.folio}",
-                            body=html_message,
-                            from_email=settings.DEFAULT_FROM_EMAIL,
-                            to=[compra.req.orden.staff.staff.staff.email,],
-                            headers={"Content-Type": "text/html",},
-                        )
-
-                        email_interno.content_subtype = "html"
-                        email_interno.send()
-
-                    except (BadHeaderError,SMTPException,socket.gaierror,) as error:
-                        messages.warning(request,"El pago fue registrado, pero el correo "
-                            f"al solicitante no fue enviado: {error}",
-                        )
-
-                    # Correo al proveedor
-                    contexto_proveedor = contexto_base.copy()
-
-                    contexto_proveedor.update({
-                        "contacto_proveedor": (
-                            compra.proveedor.contacto
-                            or "representante del proveedor"
-                        ),
-                        "nombre_proveedor": compra.proveedor.nombre,
-                        "productos_criticos": productos_criticos,
-                    })
-
-                    html_message2 = render_to_string(
-                        "emails/compras/orden_compra_asignada.html",
-                        contexto_proveedor,
-                    )
-
-                    pagos = Pago.objects.filter(
-                        oc=compra,
-                        hecho=True,
-                    )
-
-                    try:
-                        email_proveedor = EmailMessage(
-                            f"Compra Autorizada {compra.folio}|SAVIA",
-                            body=html_message2,
-                            from_email=settings.DEFAULT_FROM_EMAIL,
-                            to=[
-                                "ulises_huesc@hotmail.com",
-                                compra.creada_por.staff.staff.email,
-                                compra.proveedor.email,
-                            ],
-                            headers={
-                                "Content-Type": "text/html",
-                            },
-                        )
-
-                        email_proveedor.content_subtype = "html"
-
-                        # 1. Orden de compra
-                        if not compra.entrada_completa:
-                            email_proveedor.attach(f"OC_folio_{compra.folio}.pdf",archivo_oc,"application/pdf",)
-                        # 2. Política antisoborno
-                        if not es_savia_negro:
-                            email_proveedor.attach("Politica_antisoborno.pdf",pdf_antisoborno,"application/pdf",)
-                            # 3. Aviso de privacidad
-                            email_proveedor.attach("Aviso_de_privacidad.pdf",pdf_privacidad,"application/pdf",)
-                            # 4. Código de ética
-                            email_proveedor.attach("Codigo_de_etica.pdf",pdf_etica,"application/pdf",)
-                            # 5. Política de proveedor
-                            email_proveedor.attach("Politica_de_proveedor.pdf",pdf_politica_proveedor,"application/pdf",)
-
-                        # Comprobante que acaba de cargarse
-                        archivo_comprobante = request.FILES.get("comprobante_pago")
-
-                        if archivo_comprobante:
-                            archivo_comprobante.seek(0)
-
-                            email_proveedor.attach("Pago.pdf",archivo_comprobante.read(),archivo_comprobante.content_type or "application/pdf",)
-
-                        # Comprobantes de pagos previamente registrados
-                        for pago_registrado in pagos:
-                            if not pago_registrado.comprobante_pago:
-                                continue
-
-                            with open(
-                                pago_registrado.comprobante_pago.path,
-                                "rb",
-                            ) as archivo_pago:
-                                email_proveedor.attach(
-                                    f"Pago_{pago_registrado.id}.pdf",
-                                    archivo_pago.read(),
-                                    "application/pdf",
-                                )
-
-                        email_proveedor.send()
-
-                        messages.success(
-                            request,
-                            f"Gracias por registrar tu pago, "
-                            f"{usuario.staff.staff.first_name}",
-                        )
-
-                    except (BadHeaderError,SMTPException, socket.gaierror, OSError,) as error:
-                        messages.warning(request,f"Gracias por registrar tu pago, "f"{usuario.staff.staff.first_name}. ""El correo al proveedor no fue enviado "
-                            f"debido a un error: {error}",
-                        )
-                  
-                else:
-                    messages.error(request,'El pago supera el saldo pendiente de la OC, considerando los créditos aplicados.',)
-                    return redirect(redirect_url)
+                compra.monto_pagado = total_bancario
+                if abs(monto_actual - compra.parcial) <= tolerancia:
+                    compra.para_pago = False
+                if oc_liquidada:
+                    compra.pagada = True
+                    compra.para_pago = False  # NUEVA LÍNEA
+                 
                 pago.save()
                 compra.save()
-                form.save()
-                sub.save()
-                cuenta.save()
-                messages.success(request,f'Gracias por registrar tu pago, {usuario.staff.staff.first_name}')
-                return redirect(redirect_url)#No content to render nothing and send a "signal" to javascript in order to close window
-                #elif monto_pagado > compra.costo_oc:
-                #    messages.error(request,f'El monto total pagado es mayor que el costo de la compra {monto_pagado} > {compra.costo_oc}')
+                transaction.on_commit(
+                    lambda: notificar_pago_compra(
+                        request,
+                        compra,
+                        pago,
+                        productos_criticos
+                    )
+                )
+
+                messages.success(request, f'Gracias por registrar tu pago, {usuario.staff.staff.first_name}')
+                return redirect(redirect_url)
+          
+     
             else:
                 form = PagoForm()
                 messages.error(request,f'{usuario.staff.staff.first_name}, No se pudo subir tu documento')
-        if "cerrar_sin_pago" in request.POST:
+        elif "cerrar_sin_pago" in request.POST:
+            permitido = ((usuario.tipo.supervisor and usuario.distritos.nombre == 'MATRIZ') or usuario.tipo.superintendente)
+            if not permitido:
+                messages.error(request,'No tienes autorización para cerrar esta OC.')
+                return redirect(redirect_url)
+            
             compra.comentario_cierre = request.POST.get('comentario_cierre')
             compra.cerrar_sin_pago_completo = True
             compra.fecha_cierre = date.today()
-            compra.persona_cierre = usuario  # Asegúrate de tener esta variable ya disponible en tu vista
+            compra.persona_cierre = usuario 
             compra.para_pago = False  # (si aplica para cerrar la compra)
             compra.save()
             messages.success(request, f'Compra {compra.folio} cerrada sin pago completo.')
@@ -1057,17 +1096,44 @@ def compras_pagos(request, pk):
 
     context= {
         'compra':compra,
+
         'pago':pago,
         'form':form,
+        
         'monto':suma_pago,
         'suma_pago_usd': suma_pago_usd,
         'pagos_alt':pagos_alt,
+        'pagos_previos': pagos_previos,
+        
         'cuentas_para_select2': cuentas_para_select2,
+
         'remanente':remanente,
+        
+        # Créditos
         'creditos_disponibles': creditos_disponibles,
         'total_creditos_disponibles': total_creditos_disponibles,
         'creditos_aplicados': creditos_aplicados,
         'monto_creditos_aplicados': monto_creditos_aplicados,
+
+        # Información financiera
+        'costo_oc': costo_oc,
+        'monto_liquidado': monto_liquidado,
+        'obligacion_bancaria': obligacion_bancaria,
+        'remanente': remanente,
+
+        # Regularización administrativa
+        'ajustes_administrativos': ajustes_administrativos,
+        'monto_ajustes_administrativos': monto_ajustes_administrativos,
+        'limite_registro_pago': limite_registro_pago,
+        'remanente_registro': remanente_registro,
+        'excedente_registrado': excedente_registrado,
+
+        # Control del formulario
+        'regularizacion_habilitada': regularizacion_habilitada,
+        'puede_registrar_pago': puede_registrar_pago,
+        'tiene_nc_administrativa': tiene_nc_administrativa,
+        'tiene_nc_operativa': tiene_nc_operativa,
+
     }
 
     return render(request, 'tesoreria/compras_pagos.html',context)
@@ -1172,7 +1238,7 @@ def edit_comprobante_pago(request, pk):
 @perfil_seleccionado_required
 @transaction.atomic
 def saldo_a_favor(request, pk):
-
+ 
     pk_profile = request.session.get('selected_profile_id')
     usuario = Profile.objects.get(id=pk_profile)
 
@@ -1207,8 +1273,7 @@ def saldo_a_favor(request, pk):
 
         form = AjusteProveedorAdministrativoForm(request.POST,request.FILES)
 
-        if form.is_valid():
-
+        if form.is_valid():        
             ahora = timezone.localtime()
             tipo_nc = Tipo_Nc.objects.get(nombre__iexact='Administrativa')
 
@@ -1223,26 +1288,23 @@ def saldo_a_favor(request, pk):
                 nc_hora=ahora.time(),
                 completo=True
             )
-
+          
             # 4. CREAR AJUSTE ADMINISTRATIVO
 
             ajuste = form.save(commit=False)
 
             ajuste.oc = compra
             ajuste.nc = nc
-            ajuste.origen = 'ADMINISTRATIVO'
+            ajuste.origen = 'PAGO_EXCESO'
             ajuste.tipo = None
             ajuste.creado_por = usuario
             ajuste.esta_aprobado = None
-
+            
             ajuste.save()
 
-           
-            # 5. NOTIFICACIONES
+            # NOTIFICAR AL COMPRADOR
 
-            # Pendiente:
-            # Notificar al comprador responsable.
-            # Notificar al Superintendente de Tesorería.
+            transaction.on_commit(partial(notificar_nc_comprador, request, nc, ajuste))
 
             messages.success(request,f'Se ha generado correctamente la NC administrativa #{nc.id} y el ajuste #{ajuste.id}. Pendiente de autorización.')
 
@@ -1250,7 +1312,6 @@ def saldo_a_favor(request, pk):
 
    
     # 6. HISTORIAL DE AJUSTES
-   
 
     ajustes = AjusteProveedor.objects.filter(oc=compra).select_related('nc','nc__tipo_nc','creado_por','aprobado_por').order_by('-creado_en')
 
@@ -8058,6 +8119,155 @@ def matriz_ajustes_proveedor(request):
     return render(request, 'tesoreria/matriz_ajustes_proveedor.html', context)
 
 @perfil_seleccionado_required
+@tipo_usuario_requerido('tesoreria')
+@tipo_usuario_requerido('supervisor')
+def matriz_regularizaciones(request):
+
+    pk_perfil = request.session.get('selected_profile_id')
+    usuario = get_object_or_404(Profile, id=pk_perfil)
+
+    almacenes_distritos = usuario.almacen.values_list('distrito_id', flat=True)
+
+    regularizaciones = AjusteProveedor.objects.filter(origen__in=AjusteProveedor.ORIGENES_REGULARIZACION, nc__tipo_nc__nombre__iexact='Administrativa', nc__completo=True,
+                                                      oc__req__orden__distrito__in=almacenes_distritos
+    ).select_related(
+        'oc',
+        'oc__proveedor',
+        'oc__moneda',
+        'oc__req__orden__distrito',
+        'nc',
+        'creado_por__staff__staff',
+        'aprobado_por__staff__staff'
+    ).order_by('-id')
+
+    # 1. INDICADORES
+
+    pendientes = regularizaciones.filter(esta_aprobado__isnull=True).count()
+
+    aprobadas = regularizaciones.filter(esta_aprobado=True).count()
+
+    rechazadas = regularizaciones.filter(esta_aprobado=False).count()
+
+    # ===================================================
+    # 2. FILTROS
+    # ===================================================
+
+    estado = request.GET.get('estado', 'PENDIENTE')
+    folio = request.GET.get('folio', '').strip()
+
+    if estado == 'PENDIENTE':
+
+        regularizaciones = regularizaciones.filter(esta_aprobado__isnull=True)
+
+    elif estado == 'APROBADO':
+
+        regularizaciones = regularizaciones.filter(esta_aprobado=True)
+
+    elif estado == 'RECHAZADO':
+
+        regularizaciones = regularizaciones.filter(esta_aprobado=False)
+
+    if folio:
+
+        regularizaciones = regularizaciones.filter(oc__folio__icontains=folio)
+
+    # ===================================================
+    # 3. PAGINACIÓN
+    # ===================================================
+
+    paginator = Paginator(regularizaciones, 25)
+
+    regularizaciones_list = paginator.get_page(request.GET.get('page'))
+
+   
+    # 4. CONTEXTO
+   
+
+    context = {
+        'usuario': usuario,
+        'regularizaciones': regularizaciones_list,
+        'pendientes': pendientes,
+        'aprobadas': aprobadas,
+        'rechazadas': rechazadas,
+        'estado': estado,
+        'folio': folio,
+    }
+
+    return render(request,'tesoreria/matriz_regularizaciones.html', context)
+
+@perfil_seleccionado_required
+@tipo_usuario_requerido('tesoreria')
+@tipo_usuario_requerido('supervisor')
+@require_POST
+@transaction.atomic
+def autorizar_regularizacion(request, pk):
+
+    pk_perfil = request.session.get('selected_profile_id')
+    usuario = get_object_or_404(Profile, id=pk_perfil)
+
+    almacenes_distritos = usuario.almacen.values_list('distrito_id', flat=True)
+
+    regularizaciones = AjusteProveedor.objects.filter(
+        origen='ADMINISTRATIVO',
+        nc__tipo_nc__nombre__iexact='Administrativa',
+        nc__completo=True,
+        oc__req__orden__distrito__in=almacenes_distritos
+    )
+
+    ajuste = get_object_or_404(regularizaciones, id=pk)
+
+    # Bloquear primero la OC, igual que en compras_pagos.
+
+    compra = get_object_or_404(Compra.objects.select_for_update(), id=ajuste.oc_id)
+
+    ajuste = get_object_or_404(regularizaciones.select_for_update(), id=pk, oc=compra)
+
+    # 1. EVITAR AUTORIZACIONES DUPLICADAS
+
+    if ajuste.esta_aprobado is not None:
+
+        messages.warning(request, 'Esta regularización ya fue atendida.')
+
+        return redirect('matriz-regularizaciones')
+
+    # 2. OBTENER DECISIÓN
+
+    accion = request.POST.get('accion')
+
+    if accion == 'autorizar':
+
+        ajuste.esta_aprobado = True
+
+    elif accion == 'rechazar':
+
+        ajuste.esta_aprobado = False
+
+    else:
+
+        messages.error(request,'La acción seleccionada no es válida.')
+
+        return redirect('matriz-regularizaciones')
+
+
+    # 3. REGISTRAR DECISIÓN
+
+    ajuste.aprobado_por = usuario
+    ajuste.aprobado_en = timezone.now()
+    ajuste.save(update_fields=['esta_aprobado', 'aprobado_por', 'aprobado_en'])
+
+    # 4. NOTIFICAR RESULTADO
+
+    if ajuste.esta_aprobado:
+
+        messages.success(request,f'La regularización AJ-{ajuste.id} fue autorizada. Se habilitó un excedente de ${ajuste.monto:,.2f} {compra.moneda.nombre} para la OC {compra.folio}.')
+
+    else:
+
+        messages.warning(request,f'La regularización AJ-{ajuste.id} fue rechazada.')
+
+    return redirect('matriz-regularizaciones')
+
+@perfil_seleccionado_required
 @transaction.atomic
 def validar_devolucion_proveedor(request, pk):
 
@@ -8080,9 +8290,8 @@ def validar_devolucion_proveedor(request, pk):
 
     tipo = Tipo_Pago.objects.get(nombre='ABONO')
 
-    # ================================================
+  
     # CUENTAS BANCARIAS
-    # ================================================
 
     cuentas = Cuenta.objects.filter(distrito__in=almacenes_distritos, status=True)
 

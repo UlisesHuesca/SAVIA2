@@ -877,6 +877,18 @@ button.sv-navbar-icon-link {
                             <a class="dropdown-item" href="{% url 'control-documentos' %}">
                                 Control de Documentos
                             </a>
+                            
+                            {% if usuario.tipo.supervisor %}
+                            <a class="dropdown-item" href="{% url 'matriz-regularizaciones' %}"
+                                class="dropdown-item">
+
+                              
+                                Regularización de pagos
+
+                            </a>
+                            {% endif %}
+
+                          
                         </div>
                         <div class="dropdown-divider"></div>
                     </div>

@@ -1,0 +1,464 @@
+{% extends 'partials/base.html' %}
+{% load static %}
+{% load l10n %}
+{% load humanize %}
+
+{% block title %}Regularización de pagos{% endblock %}
+
+{% block content %}
+
+<main class="sv-page sv-page-with-navbar">
+
+    <!-- ENCABEZADO -->
+
+    <header class="sv-page-header">
+
+        <div>
+            <h1 class="sv-page-title">
+
+                <span class="sv-page-title-icon">
+                    <i class="fa-solid fa-scale-balanced"></i>
+                </span>
+
+                Regularización de pagos
+
+            </h1>
+
+            <p class="sv-page-subtitle">
+                Autorización de excedentes de pago a proveedores.
+            </p>
+
+        </div>
+
+        <div class="sv-page-actions">
+
+            <a href="{% url 'dashboard-index' %}"
+               class="sv-btn sv-btn-outline">
+
+                <i class="fa-solid fa-arrow-left"></i>
+                Regresar
+
+            </a>
+
+        </div>
+
+    </header>
+
+    <!-- INDICADORES -->
+
+    <div class="row g-3 mb-4">
+
+        <div class="col-12 col-md-4">
+
+            <div class="sv-summary-card">
+
+                <span class="sv-summary-icon text-warning">
+                    <i class="fa-solid fa-clock"></i>
+                </span>
+
+                <div>
+                    <span class="sv-summary-label">
+                        Pendientes de autorizar
+                    </span>
+
+                    <strong class="sv-summary-value">
+                        {{ pendientes }}
+                    </strong>
+                </div>
+
+            </div>
+
+        </div>
+
+        <div class="col-12 col-md-4">
+
+            <div class="sv-summary-card">
+
+                <span class="sv-summary-icon text-success">
+                    <i class="fa-solid fa-circle-check"></i>
+                </span>
+
+                <div>
+                    <span class="sv-summary-label">
+                        Autorizadas
+                    </span>
+
+                    <strong class="sv-summary-value">
+                        {{ aprobadas }}
+                    </strong>
+                </div>
+
+            </div>
+
+        </div>
+
+        <div class="col-12 col-md-4">
+
+            <div class="sv-summary-card">
+
+                <span class="sv-summary-icon text-danger">
+                    <i class="fa-solid fa-circle-xmark"></i>
+                </span>
+
+                <div>
+                    <span class="sv-summary-label">
+                        Rechazadas
+                    </span>
+
+                    <strong class="sv-summary-value">
+                        {{ rechazadas }}
+                    </strong>
+                </div>
+
+            </div>
+
+        </div>
+
+    </div>
+
+    <!-- FILTROS -->
+
+    <section class="sv-card mb-4">
+
+        <div class="sv-card-body">
+
+            <form method="GET">
+
+                <div class="row g-3 align-items-end">
+
+                    <div class="col-12 col-md-4">
+
+                        <label class="form-label">Folio OC</label>
+
+                        <input type="text"
+                               name="folio"
+                               value="{{ folio }}"
+                               class="form-control"
+                               placeholder="Folio de compra">
+
+                    </div>
+
+                    <div class="col-12 col-md-4">
+
+                        <label class="form-label">Estado</label>
+
+                        <select name="estado" class="form-select">
+
+                            <option value=""
+                                {% if not estado %}selected{% endif %}>
+                                Todos
+                            </option>
+
+                            <option value="PENDIENTE"
+                                {% if estado == 'PENDIENTE' %}selected{% endif %}>
+                                Pendientes
+                            </option>
+
+                            <option value="APROBADO"
+                                {% if estado == 'APROBADO' %}selected{% endif %}>
+                                Autorizadas
+                            </option>
+
+                            <option value="RECHAZADO"
+                                {% if estado == 'RECHAZADO' %}selected{% endif %}>
+                                Rechazadas
+                            </option>
+
+                        </select>
+
+                    </div>
+
+                    <div class="col-12 col-md-4">
+
+                        <button type="submit"
+                                class="sv-btn sv-btn-primary">
+
+                            <i class="fa-solid fa-magnifying-glass"></i>
+                            Buscar
+
+                        </button>
+
+                        <a href="{% url 'matriz-regularizaciones' %}"
+                           class="sv-btn sv-btn-outline">
+                            Limpiar
+                        </a>
+
+                    </div>
+
+                </div>
+
+            </form>
+
+        </div>
+
+    </section>
+
+    <!-- MATRIZ -->
+
+    <section class="sv-card">
+
+        <div class="sv-card-header">
+
+            <h2 class="sv-card-title">
+                Solicitudes de regularización
+            </h2>
+
+        </div>
+
+        <div class="sv-table-wrap">
+
+            <table class="sv-table table-sm">
+
+                <thead>
+
+                    <tr>
+                        <th>Folio / NC</th>
+                        <th>Orden de compra</th>
+                        <th>Proveedor</th>
+                        <th>Motivo</th>
+                        <th>Solicitado por</th>
+                        <th class="text-end">Importe OC</th>
+                        <th class="text-end">Excedente</th>
+                        <th>Resolución</th>
+                        <th>Estado</th>
+                        <th>Soporte</th>
+                        <th>Acciones</th>
+                    </tr>
+
+                </thead>
+
+                <tbody>
+
+                    {% for ajuste in regularizaciones %}
+
+                    <tr>
+
+                        <td>
+                            <span class="sv-folio d-block">
+                                AJ-{{ ajuste.id|unlocalize }}
+                            </span>
+
+                            <span class="sv-cell-subtitle">
+                                NC #{{ ajuste.nc_id|unlocalize }}
+                            </span>
+                        </td>
+
+                        <td>
+                            <span class="sv-cell-title d-block">
+                                OC {{ ajuste.oc.folio|unlocalize }}
+                            </span>
+
+                            <span class="sv-cell-subtitle">
+                                {{ ajuste.distrito.nombre }}
+                            </span>
+                        </td>
+
+                        <td>
+                            {{ ajuste.proveedor.nombre }}
+                        </td>
+
+                        <td>
+                            {{ ajuste.motivo }}
+                        </td>
+
+                        <td>
+                            <span class="sv-cell-title d-block">
+                                {{ ajuste.creado_por.staff.staff.get_full_name }}
+                            </span>
+
+                            <span class="sv-cell-subtitle">
+                                {{ ajuste.creado_en|date:"d/m/Y H:i" }}
+                            </span>
+                        </td>
+
+                        <td class="text-end text-nowrap">
+
+                            $ {{ ajuste.oc.costo_plus_adicionales|floatformat:2 }}
+
+                            <span class="sv-cell-subtitle d-block">
+                                {{ ajuste.moneda.nombre }}
+                            </span>
+
+                        </td>
+
+                        <td class="text-end text-nowrap">
+
+                            <strong class="text-warning">
+                                $ {{ ajuste.monto|floatformat:2 }}
+                            </strong>
+
+                            <span class="sv-cell-subtitle d-block">
+                                {{ ajuste.moneda.nombre }}
+                            </span>
+
+                        </td>
+
+                        <td>
+
+                            {% if ajuste.tipo %}
+
+                                {{ ajuste.get_tipo_display }}
+
+                            {% else %}
+
+                                <span class="sv-cell-subtitle">
+                                    Por definir
+                                </span>
+
+                            {% endif %}
+
+                        </td>
+
+                        <td>
+
+                            {% if ajuste.estado_autorizacion == 'APROBADO' %}
+
+                                <span class="sv-badge sv-badge-success">
+                                    Autorizada
+                                </span>
+
+                            {% elif ajuste.estado_autorizacion == 'RECHAZADO' %}
+
+                                <span class="sv-badge sv-badge-danger">
+                                    Rechazada
+                                </span>
+
+                            {% else %}
+
+                                <span class="sv-badge sv-badge-warning">
+                                    Pendiente
+                                </span>
+
+                            {% endif %}
+
+                        </td>
+
+                        <td>
+
+                            {% if ajuste.comprobante_pdf %}
+
+                                <a href="{{ ajuste.comprobante_pdf.url }}"
+                                   target="_blank"
+                                   rel="noopener"
+                                   class="sv-btn sv-btn-info sv-btn-icon"
+                                   title="Consultar soporte"
+                                   aria-label="Consultar soporte">
+
+                                    <i class="fa-solid fa-file-pdf"></i>
+
+                                </a>
+
+                            {% else %}
+
+                                <span class="sv-cell-subtitle">
+                                    Sin soporte
+                                </span>
+
+                            {% endif %}
+
+                        </td>
+
+                        <td>
+
+                            {% if ajuste.estado_autorizacion == 'PENDIENTE' %}
+
+                                <form method="POST"
+                                      action="{% url 'autorizar-regularizacion' ajuste.id %}"
+                                      class="d-flex gap-2">
+
+                                    {% csrf_token %}
+
+                                    <button type="submit"
+                                            name="accion"
+                                            value="autorizar"
+                                            class="sv-btn sv-btn-success sv-btn-icon"
+                                            title="Autorizar regularización"
+                                            aria-label="Autorizar regularización"
+                                            onclick="return confirm('¿Confirmas la autorización del excedente?');">
+
+                                        <i class="fa-solid fa-check"></i>
+
+                                    </button>
+
+                                    <button type="submit"
+                                            name="accion"
+                                            value="rechazar"
+                                            class="sv-btn sv-btn-danger sv-btn-icon"
+                                            title="Rechazar regularización"
+                                            aria-label="Rechazar regularización"
+                                            onclick="return confirm('¿Confirmas el rechazo de esta solicitud?');">
+
+                                        <i class="fa-solid fa-xmark"></i>
+
+                                    </button>
+
+                                </form>
+
+                            {% else %}
+
+                                <span class="sv-cell-title d-block">
+                                    {{ ajuste.aprobado_por.staff.staff.get_full_name }}
+                                </span>
+
+                                <span class="sv-cell-subtitle">
+                                    {{ ajuste.aprobado_en|date:"d/m/Y H:i" }}
+                                </span>
+
+                            {% endif %}
+
+                        </td>
+
+                    </tr>
+
+                    {% empty %}
+
+                    <tr>
+                        <td colspan="11" class="sv-empty">
+                            No hay solicitudes de regularización.
+                        </td>
+                    </tr>
+
+                    {% endfor %}
+
+                </tbody>
+
+            </table>
+
+        </div>
+
+        <div class="sv-card-footer">
+
+            <div class="d-flex justify-content-between align-items-center">
+
+                {% if regularizaciones.has_previous %}
+                    <a class="sv-btn sv-btn-outline"
+                       href="?estado={{ estado|urlencode }}&folio={{ folio|urlencode }}&page={{ regularizaciones.previous_page_number }}">
+                        Anterior
+                    </a>
+                {% else %}
+                    <span></span>
+                {% endif %}
+
+                <span>
+                    Página {{ regularizaciones.number }}
+                    de {{ regularizaciones.paginator.num_pages }}
+                </span>
+
+                {% if regularizaciones.has_next %}
+                    <a class="sv-btn sv-btn-outline"
+                       href="?estado={{ estado|urlencode }}&folio={{ folio|urlencode }}&page={{ regularizaciones.next_page_number }}">
+                        Siguiente
+                    </a>
+                {% else %}
+                    <span></span>
+                {% endif %}
+
+            </div>
+
+        </div>
+
+    </section>
+
+</main>
+
+{% endblock %}

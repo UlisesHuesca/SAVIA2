@@ -1,5 +1,6 @@
 from django import forms
 from django.core.validators import FileExtensionValidator
+from django.db.models import Q
 from .models import Entrada, EntradaArticulo, Reporte_Calidad, No_Conformidad, NC_Articulo
 from compras.models import ArticuloComprado
 
@@ -72,6 +73,28 @@ class Cierre_NCForm(forms.ModelForm):
 
         self.fields['cierre'].required = True
 
+        self.es_administrativa = bool(
+            self.instance.tipo_nc_id
+            and self.instance.tipo_nc.nombre.strip().lower() == 'administrativa'
+        )
+
+        if self.es_administrativa:
+
+            # Limitar las resoluciones a las opciones financieras.
+
+            self.fields['cierre'].queryset = (
+                self.fields['cierre'].queryset.filter(
+                    Q(nombre__iexact='regresar monto') |
+                    Q(nombre__iexact='saldo a favor')
+                )
+            )
+
+            # El ajuste ya contiene esta información.
+
+            self.fields.pop('monto_ajuste', None)
+            self.fields.pop('motivo_ajuste', None)
+            self.fields.pop('comprobante_ajuste', None)
+
     def clean(self):
         cleaned_data = super().clean()
 
@@ -83,6 +106,21 @@ class Cierre_NCForm(forms.ModelForm):
             return cleaned_data
 
         nombre_cierre = str(cierre).strip().lower()
+
+        cierres_financieros = [
+            'regresar monto',
+            'saldo a favor'
+        ]
+
+        if self.es_administrativa:
+
+            if nombre_cierre not in cierres_financieros:
+
+                self.add_error('cierre','Selecciona una resolución financiera.')
+
+            return cleaned_data
+
+
 
         oc_pagada = (self.instance.oc_id and self.instance.oc.pagada)
 

@@ -623,6 +623,12 @@ class EstadoCuenta(models.Model):
 
 class AjusteProveedor(models.Model):
 
+    ORIGENES_REGULARIZACION = (
+        'ADMINISTRATIVO',  # Compatibilidad temporal
+        'PAGO_EXCESO',
+        'PAGO_DUPLICADO',
+    )
+
     ORIGEN_CHOICES = [
         ('NO_CONFORMIDAD', 'No Conformidad'),
         ('ADMINISTRATIVO', 'Ajuste administrativo'),
