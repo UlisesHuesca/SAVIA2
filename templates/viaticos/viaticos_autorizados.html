@@ -138,6 +138,11 @@
                                data-column="fecha" data-default="true" checked>
                         <label class="form-check-label" for="travel-col-fecha">Fecha de creación</label>
                     </div>
+                    <div class="form-check mb-3">
+                        <input class="form-check-input js-travel-column" type="checkbox" id="travel-col-hora"
+                               data-column="hora" data-default="true" checked>
+                        <label class="form-check-label" for="travel-col-hora">Hora de autorización 1</label>
+                    </div>                    
                     <button type="button" class="sv-btn sv-btn-outline w-100" id="resetTravelColumns">
                         <i class="fa-solid fa-arrow-rotate-left"></i>Vista compacta
                     </button>
@@ -155,6 +160,7 @@
                         <th class="sv-col-autorizador">Autorización N1</th>
                         <th>Proyecto / Subproyecto</th>
                         <th class="sv-col-fecha">Creado</th>
+                        <th class="sv-col-hora">Hora Autorizacion 1</th>
                         <th>Detalle</th>
                         <th>Asignar montos</th>
                         <th>Cancelar</th>
@@ -184,7 +190,8 @@
                             </div>
                         </td>
                         <td class="sv-col-fecha">{{ orden.created_at|date:"d/m/Y" }}</td>
-                        <td>
+                        <td class="sv-col-fecha">{{ orden.approved_at|time:"H:i:s" }}</td>
+                        <td>    
                             <button type="button" class="sv-btn sv-btn-info sv-btn-icon"
                                     data-bs-toggle="modal" data-bs-target="#dialog"
                                     hx-target="#document" hx-get="{% url 'detalles-viaticos3' orden.id %}"
@@ -218,7 +225,7 @@
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="9">
+                        <td colspan="10">
                             <div class="sv-empty-state">
                                 <i class="fa-solid fa-person-walking-luggage"></i>
                                 <h3>No hay viáticos pendientes</h3>
