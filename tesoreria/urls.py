@@ -30,6 +30,7 @@ urlpatterns = [
     path('tesoreria/matriz_mis_viaticos/', views.mis_viaticos, name='mis-viaticos'),
     path('tesoreria/saldo_a_favor/<int:pk>', views.saldo_a_favor, name='saldo-a-favor'),
     path('tesoreria/edit_pago/<int:pk>', views.edit_pago, name='edit-pago'),  
+    path('complemento/pdf/<int:pk>/',views.ver_complemento_pdf,name='ver-complemento-pdf'),
     path('tesoreria/edit_comprobante_pago/<int:pk>', views.edit_comprobante_pago, name='edit-comprobante-pago'),
     path('prellenar_formulario/',views.prellenar_formulario, name ='prellenar-formulario'),
     path('update_comentario_control/', views.update_comentario_control, name='update_comentario_control'),
@@ -52,4 +53,6 @@ urlpatterns = [
     path('validar_saldo_favor_proveedor/<int:pk>/', views.validar_saldo_favor_proveedor, name='validar-saldo-favor-proveedor'),
     path('rechazar_ajuste_proveedor/<int:pk>/', views.rechazar_ajuste_proveedor, name='rechazar-ajuste-proveedor'),
     path('aplicar_credito/<int:pk>/<int:credito_id>/', views.aplicar_credito, name='aplicar-credito'),
+    path('tesoreria/regularizaciones/', views.matriz_regularizaciones, name='matriz-regularizaciones'),
+    path('tesoreria/regularizaciones/<int:pk>/autorizar/',views.autorizar_regularizacion, name='autorizar-regularizacion'),
     ]

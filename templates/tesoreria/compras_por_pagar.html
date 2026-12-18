@@ -344,42 +344,27 @@
                                 </div>
                             </td>
                             <td>
-                                {% if compra.facturas.exists %}
-                                    {% if compra.facturas.all.count > 1 %}
-                                    <a class="sv-btn sv-btn-info sv-btn-icon"
-                                       href="{% url 'matriz-facturas-nomodal' compra.id %}?next={{ request.get_full_path|urlencode }}{% if request.GET %}&{{ request.GET.urlencode }}{% endif %}"
-                                       title="Consultar facturas" aria-label="Consultar facturas">
-                                        <i class="fa-solid fa-file-circle-check"></i>
-                                    </a>
-                                    {% elif compra.facturas.all.count == 1 %}
-                                        {% for factura in compra.facturas.all %}
-                                            {% if factura.hecho %}
-                                            <a class="sv-btn sv-btn-info sv-btn-icon"
-                                               href="{% url 'matriz-facturas-nomodal' compra.id %}?next={{ request.get_full_path|urlencode }}{% if request.GET %}&{{ request.GET.urlencode }}{% endif %}"
-                                               title="Consultar factura" aria-label="Consultar factura">
-                                                <i class="fa-solid fa-file-circle-check"></i>
-                                            </a>
-                                            {% else %}
-                                            <a class="sv-btn sv-btn-danger sv-btn-icon"
-                                               href="{% url 'matriz-facturas-nomodal' compra.id %}?next={{ request.get_full_path|urlencode }}{% if request.GET %}&{{ request.GET.urlencode }}{% endif %}"
-                                               title="Factura incompleta" aria-label="Factura incompleta">
-                                                <i class="fa-solid fa-file-circle-xmark"></i>
-                                            </a>
-                                            {% endif %}
-                                        {% endfor %}
-                                    {% else %}
+                                {% if compra.estado_facturas == "sin_facturas" %}
                                     <a class="sv-btn sv-btn-danger sv-btn-icon"
-                                       href="{% url 'matriz-facturas-nomodal' compra.id %}?next={{ request.get_full_path|urlencode }}{% if request.GET %}&{{ request.GET.urlencode }}{% endif %}"
-                                       title="Sin facturas" aria-label="Sin facturas">
+                                    href="{% url 'matriz-facturas-nomodal' compra.id %}?next={{ request.get_full_path|urlencode }}{% if request.GET %}&{{ request.GET.urlencode }}{% endif %}"
+                                    title="Sin facturas"
+                                    aria-label="Sin facturas">
                                         <i class="fa-solid fa-file-circle-xmark"></i>
                                     </a>
-                                    {% endif %}
+                                {% elif compra.estado_facturas == "todas_autorizadas" %}
+                                    <a class="sv-btn sv-btn-info sv-btn-icon"
+                                    href="{% url 'matriz-facturas-nomodal' compra.id %}?next={{ request.get_full_path|urlencode }}{% if request.GET %}&{{ request.GET.urlencode }}{% endif %}"
+                                    title="Todas las facturas validadas"
+                                    aria-label="Todas las facturas validadas">
+                                        <i class="fa-solid fa-file-circle-check"></i>
+                                    </a>
                                 {% else %}
-                                <a class="sv-btn sv-btn-danger sv-btn-icon"
-                                   href="{% url 'matriz-facturas-nomodal' compra.id %}?next={{ request.get_full_path|urlencode }}{% if request.GET %}&{{ request.GET.urlencode }}{% endif %}"
-                                   title="Sin facturas" aria-label="Sin facturas">
-                                    <i class="fa-solid fa-file-circle-xmark"></i>
-                                </a>
+                                    <a class="sv-btn sv-btn-warning sv-btn-icon"
+                                    href="{% url 'matriz-facturas-nomodal' compra.id %}?next={{ request.get_full_path|urlencode }}{% if request.GET %}&{{ request.GET.urlencode }}{% endif %}"
+                                    title="Facturas pendientes de validar"
+                                    aria-label="Facturas pendientes de validar">
+                                        <i class="fa-solid fa-file-circle-exclamation"></i>
+                                    </a>
                                 {% endif %}
                             </td>
                             <td>

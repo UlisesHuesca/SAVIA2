@@ -45,8 +45,13 @@
     <section class="sv-card mb-4">
         <div class="sv-card-header">
             <h2 class="sv-card-title"><i class="fa-solid fa-filter"></i>Filtro de compras</h2>
+            <form method="post" style="display:inline;">
+                {% csrf_token %}
+                <button type="submit" name="btnExcel" class="btn btn-success">
+                    <i class="fas fa-file-excel"></i> Exportar Excel
+                </button>
+            </form>
         </div>
-
         <div class="sv-card-body">
             <form method="GET">
                 <div class="row g-3">

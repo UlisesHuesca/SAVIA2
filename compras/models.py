@@ -14,6 +14,8 @@ from phone_field import PhoneField
 import re
 import PyPDF2
 import uuid
+
+from decimal import Decimal
 # Create your models here.
 
 
@@ -456,6 +458,27 @@ class Compra(models.Model):
                 total = total + self.costo_fletes
         return total
 
+    @property
+    def monto_ajustes_administrativos(self):
+
+        return self.ajustes_proveedor.filter(
+            origen='ADMINISTRATIVO',
+            esta_aprobado=True,
+            nc__tipo_nc__nombre__iexact='Administrativa',
+            nc__completo=True
+        ).aggregate(
+            total=Sum('monto')
+        )['total'] or Decimal('0.00')
+
+
+    @property
+    def limite_registro_pago(self):
+
+        return (
+            self.costo_plus_adicionales
+            - self.monto_creditos_aplicados
+            + self.monto_ajustes_administrativos
+        )
 
     @property
     def get_monto_pagos(self):
@@ -479,7 +502,7 @@ class Compra(models.Model):
     @property
     def monto_creditos_aplicados(self):
         return self.creditos_aplicados.filter(
-           cancelado=False
+        cancelado=False
         ).aggregate(
             total=Sum('monto')
         )['total'] or decimal.Decimal('0.00')

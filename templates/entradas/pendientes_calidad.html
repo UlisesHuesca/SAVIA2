@@ -9,136 +9,264 @@
 </head>
 <body>
 {% block content %}
-<hr>
-<hr>
-<h6>&nbsp;</h6>
-<h6>&nbsp;</h6>
-<div class = "row">
-        <div class="col-12">
-            <div class="card">
-                <div class="card-header">
-                <h5>Liberación Calidad</h5>
-                </div>
-                <div class="card-body">
-                {% csrf_token %}
-                    <form method="GET">
-                    <div class="row g-12">
-                    </div>
-                    </form>
-                    <form method=POST>
-                        {% csrf_token %}
-                        <!--<ul class="nav nav-pills">
-                            <li class="nav-item mx-2">
-                                <button type="submit" class="btn btn-outline-success" value='Reporte Excel'>
-                                    <i class="fa-solid fa-file-excel fa-2xl"></i>
-                                </button>
-                            </li>
-                        </ul>-->
-                    </form>
-                </div>
-            </div>
-        </div>
-</div>
-    <!-- Aquí terminan el encabezado de los filtros -->
-
-<!-- Esta es la zona donde se crean los mensajes excitantes con sweet alert -->
-<div class="row my-4">
-    <div class="col-md-4">
-    <script src="//cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<main class="sv-page sv-page-with-navbar">
+    <div class="d-none">
+        <script src="//cdn.jsdelivr.net/npm/sweetalert2@11"></script>
         {% if messages %}
             {% for message in messages %}
                 {% if message.tags == "error" %}
                 <script>
                 Swal.fire({
-                    "title":"Error",
-                    "text":"{{message}}",
-                    "icon":"error",
-                })
+                    title: "Error",
+                    text: "{{ message|escapejs }}",
+                    icon: "error"
+                });
                 </script>
                 {% else %}
                 <script>
                 Swal.fire({
-                    "title":"Excelente",
-                    "text":"{{message}}",
-                    "icon":"success",
-                })
+                    title: "Excelente",
+                    text: "{{ message|escapejs }}",
+                    icon: "success"
+                });
                 </script>
                 {% endif %}
             {% endfor %}
         {% endif %}
     </div>
-</div>
 
-<div class = "row mt-2">
-    <div class="col-md-12">
-        <table class="table bg-white">
-            <thead class="text-black" style="background-color: #F5F5F5;">
-                <tr>
-                    <th scope="col">Compra</th>
-                    <th scope="col">Proveedor</th>
-                    <th scope="col">Descripción de Producto</th>
-                    <th scope="col">Proyecto</th>
-                    <th scope="col">Subproyecto</th>
-                    <th scope="col">Fecha Entrada</th>
-                    {% if usuario.tipo.nombre == "Calidad" or usuario.tipo.nombre == "Coordinador_Calidad" %}
-                    <th>Reporte</th>
-                    {% endif %}
-                </tr>
-            </thead>
-            <tbody>
-                {% for articulo in articulos_entrada_list %}
-                <tr>
-                    <td scope="col">{{articulo.articulo_comprado.oc.folio}}</th>
-                    <td scope="col">{{articulo.articulo_comprado.oc.proveedor}}</td>
-                    <td scope="col">{{articulo.articulo_comprado.producto.producto.articulos.producto.producto.codigo}} | {{articulo.articulo_comprado.producto.producto.articulos.producto.producto.nombre}}</td>
-                    <td>{{articulo.articulo_comprado.producto.producto.articulos.orden.proyecto.nombre}}</td>
-                    <td>{{articulo.articulo_comprado.producto.producto.articulos.orden.subproyecto.nombre}}</td>
-                    <td>{{articulo.entrada.entrada_date}} </td>
-                    {% if usuario.tipo.nombre == "Calidad" or usuario.tipo.nombre == "Coordinador_Calidad" %}
-                    <td>
-                        <a class="btn btn-outline-info btn-block mx-auto" href="{% url 'reporte_calidad' articulo.id %}"><i class="fa-solid fa-list-ul"></i></a>
-                    </td>
-                    {% endif %}
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
-</div>
-<nav aria-label="Page navigation example">
-            <ul class="pagination justify-content-center">
+    <header class="sv-page-header">
+        <div>
+            <span class="sv-page-eyebrow">Calidad</span>
+            <h1 class="sv-page-title">Liberación Calidad</h1>
+            <p class="sv-page-subtitle">Consulta y libera las entradas pendientes de calidad por compra, proveedor, proyecto y subproyecto.</p>
+        </div>
+    </header>
+
+    <section class="sv-card">
+        <div class="sv-card-header">
+            <div>
+                <span class="sv-card-kicker">Búsqueda</span>
+                <h2 class="sv-card-title"><i class="fa-solid fa-filter"></i> Filtro de pendientes</h2>
+            </div>
+        </div>
+
+        <div class="sv-card-body">
+            <form method="GET" id="filtrosPendientes" class="sv-filter-grid sv-filter-grid-4">
+                <div class="sv-input-group input-group">
+                    <span class="input-group-text"><i class="fa-solid fa-hashtag"></i></span>
+                    <div class="form-floating form-floating-group flex-grow-1">
+                        <input type="text" id="filtroCompra" name="compra" value="{{ request.GET.compra|default:'' }}" class="form-control" placeholder="Compra (ID / Folio OC)">
+                        <label for="filtroCompra">Compra (ID / Folio OC)</label>
+                    </div>
+                </div>
+
+                <div class="sv-input-group input-group">
+                    <span class="input-group-text"><i class="fa-solid fa-truck"></i></span>
+                    <div class="form-floating form-floating-group flex-grow-1">
+                        <select id="filtroProveedor" name="proveedor" class="form-control form-select">
+                            <option value="">Todos</option>
+                            {% if request.GET.proveedor %}
+                            <option value="{{ request.GET.proveedor }}" selected>{{ request.GET.proveedor }}</option>
+                            {% endif %}
+                        </select>
+                        <label for="filtroProveedor">Proveedor</label>
+                    </div>
+                </div>
+
+                <div class="sv-input-group input-group">
+                    <span class="input-group-text"><i class="fa-solid fa-diagram-project"></i></span>
+                    <div class="form-floating form-floating-group flex-grow-1">
+                        <select id="filtroProyecto" name="proyecto" class="form-control form-select">
+                            <option value="">Todos</option>
+                            {% if request.GET.proyecto %}
+                            <option value="{{ request.GET.proyecto }}" selected>{{ request.GET.proyecto }}</option>
+                            {% endif %}
+                        </select>
+                        <label for="filtroProyecto">Proyecto</label>
+                    </div>
+                </div>
+
+                <div class="sv-input-group input-group">
+                    <span class="input-group-text"><i class="fa-solid fa-sitemap"></i></span>
+                    <div class="form-floating form-floating-group flex-grow-1">
+                        <select id="filtroSubproyecto" name="subproyecto" class="form-control form-select">
+                            <option value="">Todos</option>
+                            {% if request.GET.subproyecto %}
+                            <option value="{{ request.GET.subproyecto }}" selected>{{ request.GET.subproyecto }}</option>
+                            {% endif %}
+                        </select>
+                        <label for="filtroSubproyecto">Subproyecto</label>
+                    </div>
+                </div>
+
+                <div class="sv-actions d-flex gap-2">
+                    <button class="sv-btn sv-btn-primary" type="submit">
+                        <i class="fa-solid fa-magnifying-glass"></i>
+                        Buscar
+                    </button>
+                    <a href="{{ request.path }}" class="sv-btn sv-btn-outline" id="btnLimpiarFiltros">
+                        <i class="fa-solid fa-eraser"></i>
+                        Limpiar
+                    </a>
+                </div>
+            </form>
+        </div>
+    </section>
+
+    <section class="sv-card">
+        <div class="sv-card-header">
+            <div>
+                <span class="sv-card-kicker">Resultados</span>
+                <h2 class="sv-card-title"><i class="fa-solid fa-list-check"></i> Entradas pendientes</h2>
+            </div>
+            <span class="sv-badge sv-badge-neutral" id="contadorPendientes">{{ articulos_entrada_list.paginator.count }} registros</span>
+        </div>
+
+        <div class="sv-table-wrap">
+            <table id="tablaPendientes" class="sv-table sv-table-xwide">
+                <thead>
+                    <tr>
+                        <th>Compra</th>
+                        <th>Proveedor</th>
+                        <th>Descripción de Producto</th>
+                        <th>Proyecto</th>
+                        <th>Subproyecto</th>
+                        <th>Fecha Entrada</th>
+                        {% if usuario.tipo.nombre == "Calidad" or usuario.tipo.nombre == "Coordinador_Calidad" %}
+                        <th class="text-center">Reporte</th>
+                        {% endif %}
+                    </tr>
+                </thead>
+                <tbody id="tbodyPendientes">
+                    {% for articulo in articulos_entrada_list %}
+                    <tr
+                        data-compra="{{ articulo.articulo_comprado.oc.folio|default:'' }}"
+                        data-proveedor="{{ articulo.articulo_comprado.oc.proveedor|default:'' }}"
+                        data-proyecto="{{ articulo.articulo_comprado.producto.producto.articulos.orden.proyecto.nombre|default:'' }}"
+                        data-subproyecto="{{ articulo.articulo_comprado.producto.producto.articulos.orden.subproyecto.nombre|default:'' }}"
+                    >
+                        <td><span class="sv-folio">{{ articulo.articulo_comprado.oc.folio }}</span></td>
+                        <td><span class="sv-cell-title">{{ articulo.articulo_comprado.oc.proveedor }}</span></td>
+                        <td>{{ articulo.articulo_comprado.producto.producto.articulos.producto.producto.codigo }} | {{ articulo.articulo_comprado.producto.producto.articulos.producto.producto.nombre }}</td>
+                        <td><span class="sv-cell-title">{{ articulo.articulo_comprado.producto.producto.articulos.orden.proyecto.nombre }}</span></td>
+                        <td>{{ articulo.articulo_comprado.producto.producto.articulos.orden.subproyecto.nombre }}</td>
+                        <td class="text-nowrap">{{ articulo.entrada.entrada_date }}</td>
+                        {% if usuario.tipo.nombre == "Calidad" or usuario.tipo.nombre == "Coordinador_Calidad" %}
+                        <td class="text-center">
+                            <a class="sv-btn sv-btn-icon sv-btn-primary" href="{% url 'reporte_calidad' articulo.id %}" title="Capturar reporte de calidad">
+                                <i class="fa-solid fa-list-ul"></i>
+                            </a>
+                        </td>
+                        {% endif %}
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="{% if usuario.tipo.nombre == 'Calidad' or usuario.tipo.nombre == 'Coordinador_Calidad' %}7{% else %}6{% endif %}" class="sv-empty">
+                            No se encontraron entradas pendientes con los filtros seleccionados.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                    <tr id="filaSinResultados" class="d-none">
+                        <td colspan="{% if usuario.tipo.nombre == 'Calidad' or usuario.tipo.nombre == 'Coordinador_Calidad' %}7{% else %}6{% endif %}" class="sv-empty">
+                            No hay coincidencias en esta página con los filtros escritos.
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        {% if articulos_entrada_list.paginator.num_pages > 1 %}
+        <nav class="sv-pagination-wrap" aria-label="Paginación de pendientes">
+            <ul class="pagination sv-pagination justify-content-center mb-0">
                 {% if articulos_entrada_list.has_previous %}
-                    <li class="page-item"><a class="page-link" style="color:#3E92CC" href="{% my_url 1 'page' request.GET.urlencode %}"><i class="fa-solid fa-angles-left"></i></a></li>
-                    <li class="page-item"><a class="page-link" style="color:#3E92CC" href="{% my_url articulos_entrada_list.previous_page_number  'page' request.GET.urlencode %}"><i class="fa-solid fa-angle-left"></i></a></li>
+                <li class="page-item">
+                    <a class="page-link" href="{% my_url 1 'page' request.GET.urlencode %}" aria-label="Primera página"><i class="fa-solid fa-angles-left"></i></a>
+                </li>
+                <li class="page-item">
+                    <a class="page-link" href="{% my_url articulos_entrada_list.previous_page_number 'page' request.GET.urlencode %}" aria-label="Página anterior"><i class="fa-solid fa-angle-left"></i></a>
+                </li>
                 {% endif %}
 
                 {% for item in articulos_entrada_list.paginator.page_range %}
                     {% if articulos_entrada_list.number == item %}
-                        <li class="page-item active"><a href="#" class="page-link bg-dark">{{item}}</a></li>
+                    <li class="page-item active" aria-current="page"><span class="page-link">{{ item }}</span></li>
                     {% elif item > articulos_entrada_list.number|add:'-2' and item < articulos_entrada_list.number|add:'2' %}
-                        <li class="page-item "><a class="page-link" style="color:#3E92CC" href="{% my_url item 'page' request.GET.urlencode %}" class="page-link">{{item}}</a></li>
+                    <li class="page-item">
+                        <a class="page-link" href="{% my_url item 'page' request.GET.urlencode %}">{{ item }}</a>
+                    </li>
                     {% endif %}
                 {% endfor %}
 
-                {% if articulos_entrada_list.paginator.num_pages > articulos_entrada_list.number|add:'2' %}
-                <li><a class="page-link" style="color:#3E92CC" href="?page={{articulos_entrada_list.number|add:'2'}}">&hellip;</a></li>
-                <li><a style="color:#3E92CC" href="?page={{ item }}">{{item}}</a></li>
-                <li><a class="page-link" style="color:#3E92CC" href="{% my_url articulos_entrada_list.paginator.num_pages 'page' request.GET.urlencode %}">{{articulos_entrada_list.paginator.num_pages}}</a></li>
-                {% endif %}
-
                 {% if articulos_entrada_list.has_next %}
-                    <li class="page-item"><a class="page-link" style="color:#3E92CC" href="{% my_url articulos_entrada_list.next_page_number 'page' request.GET.urlencode %}"><i class="fa-solid fa-chevron-right"></i></a></li>
-                    <li class="page-item"><a class="page-link" style="color:#3E92CC" href="{% my_url articulos_entrada_list.paginator.num_pages 'page' request.GET.urlencode %}"><i class="fa-solid fa-angles-right"></i></a></a></li>
+                <li class="page-item">
+                    <a class="page-link" href="{% my_url articulos_entrada_list.next_page_number 'page' request.GET.urlencode %}" aria-label="Página siguiente"><i class="fa-solid fa-chevron-right"></i></a>
+                </li>
+                <li class="page-item">
+                    <a class="page-link" href="{% my_url articulos_entrada_list.paginator.num_pages 'page' request.GET.urlencode %}" aria-label="Última página"><i class="fa-solid fa-angles-right"></i></a>
+                </li>
                 {% endif %}
             </ul>
         </nav>
+        {% endif %}
+    </section>
 
-<!--Este es el modal-->
-<div class="modal fade" id ="dialog" tabindex="-1" role="dialog">
-    <div class="modal-dialog modal-lg" id="document" role="document" hx-target="this">
-
+    <div class="modal fade" id="dialog" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered" id="document" role="document" hx-target="this"></div>
     </div>
-</div>
+</main>
+
+<style>
+    .sv-filter-grid .sv-input-group {
+        height: 48px !important;
+        min-height: 48px !important;
+    }
+
+    .sv-filter-grid .sv-input-group > .input-group-text {
+        height: 48px !important;
+        width: 44px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0 !important;
+    }
+
+    .sv-filter-grid .sv-input-group .form-floating-group {
+        height: 48px !important;
+    }
+
+    .sv-filter-grid .sv-input-group .form-floating-group > .form-control,
+    .sv-filter-grid .sv-input-group .form-floating-group > .form-select {
+        height: 48px !important;
+        min-height: 48px !important;
+        padding-top: 1.15rem !important;
+        padding-bottom: 0.2rem !important;
+        font-size: 0.9rem !important;
+        line-height: 1.2 !important;
+        border-radius: 0 0.375rem 0.375rem 0 !important;
+    }
+
+    .sv-filter-grid .sv-input-group .form-floating-group > .form-select {
+        background-position: right 0.75rem center !important;
+        background-size: 14px 10px !important;
+        padding-right: 2.25rem !important;
+    }
+
+    .sv-filter-grid .sv-input-group .form-floating-group > label {
+        padding: 0.25rem 0.75rem !important;
+        height: auto !important;
+        font-size: 0.78rem !important;
+        transform: scale(.85) translateY(-0.35rem) translateX(0.15rem) !important;
+        opacity: .65;
+    }
+
+    .sv-filter-grid .sv-actions .sv-btn {
+        height: 48px !important;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+</style>
 
 
 <script src="https://code.jquery.com/jquery-3.6.0.min.js" integrity="sha256-/xUj+3OJU5yExlq6GSYGSHk7tPXikynS7ogEvDej/m4=" crossorigin="anonymous"></script>
@@ -146,23 +274,117 @@
 <script>
 var dataSpyList = [].slice.call(document.querySelectorAll('[data-bs-spy="scroll"]'))
 dataSpyList.forEach(function (dataSpyEl) {
-  bootstrap.ScrollSpy.getInstance(dataSpyEl)
-    .refresh()
+    if (bootstrap.ScrollSpy.getInstance(dataSpyEl)) {
+        bootstrap.ScrollSpy.getInstance(dataSpyEl).refresh()
+    }
 });
+
 ;(function(){
-    const modal = new bootstrap.Modal(document.getElementById('dialog'))
+    const dialogEl = document.getElementById('dialog');
+    if (!dialogEl || typeof bootstrap === 'undefined') return;
+    const modal = new bootstrap.Modal(dialogEl);
+    if (typeof htmx !== 'undefined') {
+        htmx.on('htmx:beforeSwap',(e)=>{
+            if (e.detail.target.id === "document" && !e.detail.xhr.response)
+                modal.hide();
+        });
+    }
+})();
 
-    htmx.on('htmx:beforeSwap',(e)=>{
-        if (e.detail.target.id === "document" && !e.detail.xhr.response)
-        modal.hide()
-    })
-})()
-var myModal = document.getElementById('dialog')
+var myModal = document.getElementById('dialog');
+if (myModal) {
+    myModal.addEventListener('hidden.bs.modal', function (event) {
+        location.reload();
+    });
+}
 
-myModal.addEventListener('hidden.bs.modal', function (event) {
-  location.reload();
-})
 
+document.addEventListener("DOMContentLoaded", function () {
+    const tbody = document.getElementById('tbodyPendientes');
+    const filtroCompra = document.getElementById('filtroCompra');
+    const filtroProveedor = document.getElementById('filtroProveedor');
+    const filtroProyecto = document.getElementById('filtroProyecto');
+    const filtroSubproyecto = document.getElementById('filtroSubproyecto');
+    const filaSinResultados = document.getElementById('filaSinResultados');
+    const contadorPendientes = document.getElementById('contadorPendientes');
+
+    if (!tbody) return;
+
+    const todasLasFilas = Array.from(tbody.querySelectorAll('tr')).filter(
+        tr => tr.dataset.compra !== undefined
+    );
+
+    if (todasLasFilas.length === 0) return;
+
+    function poblarSelect(select, atributo) {
+        if (!select) return;
+        const actual = select.value || '';
+        const valores = new Set();
+        todasLasFilas.forEach(fila => {
+            const val = (fila.dataset[atributo] || '').trim();
+            if (val) valores.add(val);
+        });
+        const ordenados = Array.from(valores).sort((a, b) => a.localeCompare(b, 'es'));
+        select.innerHTML = '<option value="">Todos</option>';
+        if (actual && !valores.has(actual)) {
+            ordenados.unshift(actual);
+        }
+        ordenados.forEach(val => {
+            const opt = document.createElement('option');
+            opt.value = val;
+            opt.textContent = val;
+            if (val === actual) opt.selected = true;
+            select.appendChild(opt);
+        });
+    }
+
+    poblarSelect(filtroProveedor, 'proveedor');
+    poblarSelect(filtroProyecto, 'proyecto');
+    poblarSelect(filtroSubproyecto, 'subproyecto');
+
+    function normalizarCompra(str) {
+        return (str || '').toString().toLowerCase().replace(/[,\s]/g, '');
+    }
+
+    function aplicarFiltrosEnVivo() {
+        const textoCompra = normalizarCompra(filtroCompra ? filtroCompra.value : '');
+        const prov = filtroProveedor ? filtroProveedor.value.trim().toLowerCase() : '';
+        const proy = filtroProyecto ? filtroProyecto.value.trim().toLowerCase() : '';
+        const subproy = filtroSubproyecto ? filtroSubproyecto.value.trim().toLowerCase() : '';
+
+        let visibles = 0;
+
+        todasLasFilas.forEach(fila => {
+            const cCompra = normalizarCompra(fila.dataset.compra);
+            const cProv = (fila.dataset.proveedor || '').trim().toLowerCase();
+            const cProy = (fila.dataset.proyecto || '').trim().toLowerCase();
+            const cSubproy = (fila.dataset.subproyecto || '').trim().toLowerCase();
+
+            const coincide =
+                (!textoCompra || cCompra.includes(textoCompra)) &&
+                (!prov || cProv.includes(prov)) &&
+                (!proy || cProy.includes(proy)) &&
+                (!subproy || cSubproy.includes(subproy));
+
+            fila.style.display = coincide ? '' : 'none';
+            if (coincide) visibles++;
+        });
+
+        if (filaSinResultados) {
+            filaSinResultados.classList.toggle('d-none', visibles > 0);
+        }
+        if (contadorPendientes) {
+            contadorPendientes.textContent = `${visibles} ${visibles === 1 ? 'registro' : 'registros'} en esta página`;
+        }
+    }
+
+    if (filtroCompra) filtroCompra.addEventListener('input', aplicarFiltrosEnVivo);
+    if (filtroProveedor) filtroProveedor.addEventListener('change', aplicarFiltrosEnVivo);
+    if (filtroProyecto) filtroProyecto.addEventListener('change', aplicarFiltrosEnVivo);
+    if (filtroSubproyecto) filtroSubproyecto.addEventListener('change', aplicarFiltrosEnVivo);
+
+    aplicarFiltrosEnVivo();
+});
 </script>
 {% endblock %}
 </body>

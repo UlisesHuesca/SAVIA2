@@ -128,6 +128,178 @@
     </section>
     {% endif %}
 
+    {% if ajustes_administrativos %}
+
+    <section class="sv-card mb-3">
+
+        <div class="sv-card-header">
+
+            <div>
+                <h2 class="sv-card-title">
+                    <i class="fa-solid fa-scale-balanced text-warning"></i>
+                    Regularización de pagos
+                </h2>
+
+                <p class="sv-page-subtitle mb-0">
+                    Regularización de pagos efectuados en exceso.
+                </p>
+            </div>
+
+            <div class="text-end">
+                <span class="sv-cell-subtitle d-block">
+                    Importe autorizado
+                </span>
+
+                <strong class="text-warning">
+                    $ {{ monto_ajustes_administrativos|floatformat:2 }}
+                    {{ compra.moneda.nombre }}
+                </strong>
+            </div>
+
+        </div>
+
+        <div class="sv-table-wrap">
+
+            <table class="sv-table table-sm">
+
+                <thead>
+                    <tr>
+                        <th>Folio</th>
+                        <th>No Conformidad</th>
+                        <th>Motivo</th>
+                        <th class="text-end">Importe</th>
+                        <th>Estado</th>
+                        <th>Autorizado por</th>
+                        <th>Soporte</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+
+                    {% for ajuste in ajustes_administrativos %}
+
+                    <tr>
+
+                        <td>
+                            <span class="sv-folio">
+                                AJ-{{ ajuste.id|unlocalize }}
+                            </span>
+                        </td>
+
+                        <td>
+                            {% if ajuste.nc_id %}
+                                NC #{{ ajuste.nc_id|unlocalize }}
+                            {% else %}
+                                —
+                            {% endif %}
+                        </td>
+
+                        <td>
+                            {{ ajuste.motivo }}
+                        </td>
+
+                        <td class="text-end">
+                            <strong>
+                                $ {{ ajuste.monto|floatformat:2 }}
+                            </strong>
+                        </td>
+
+                        <td>
+
+                            {% if ajuste.estado_autorizacion == 'APROBADO' %}
+
+                                <span class="sv-badge sv-badge-success">
+                                    <i class="fa-solid fa-check-circle"></i>
+                                    Autorizado
+                                </span>
+
+                            {% elif ajuste.estado_autorizacion == 'RECHAZADO' %}
+
+                                <span class="sv-badge sv-badge-danger">
+                                    <i class="fa-solid fa-circle-xmark"></i>
+                                    Rechazado
+                                </span>
+
+                            {% else %}
+
+                                <span class="sv-badge sv-badge-warning">
+                                    <i class="fa-solid fa-clock"></i>
+                                    Pendiente
+                                </span>
+
+                            {% endif %}
+
+                        </td>
+
+                        <td>
+
+                            {% if ajuste.aprobado_por %}
+
+                                <span class="sv-cell-title d-block">
+                                    {{ ajuste.aprobado_por.staff.staff.get_full_name }}
+                                </span>
+
+                                <span class="sv-cell-subtitle">
+                                    {{ ajuste.aprobado_en|date:"d/m/Y H:i" }}
+                                </span>
+
+                            {% else %}
+                                —
+                            {% endif %}
+
+                        </td>
+
+                        <td>
+
+                            {% if ajuste.comprobante_pdf %}
+
+                                <button type="button"
+                                        class="sv-btn sv-btn-info sv-btn-icon"
+                                        data-bs-toggle="modal"
+                                        data-bs-target="#paymentPdfModal"
+                                        data-pdf-url="{{ ajuste.comprobante_pdf.url }}"
+                                        title="Ver soporte del ajuste"
+                                        aria-label="Ver soporte del ajuste">
+
+                                    <i class="fa-solid fa-eye"></i>
+
+                                </button>
+
+                            {% else %}
+
+                                <span class="sv-cell-subtitle">
+                                    Sin soporte
+                                </span>
+
+                            {% endif %}
+
+                        </td>
+
+                    </tr>
+
+                    {% endfor %}
+
+                </tbody>
+
+            </table>
+
+        </div>
+
+        <div class="sv-card-footer">
+
+            <small class="text-muted">
+                <i class="fa-solid fa-circle-info me-1"></i>
+                Únicamente los ajustes administrativos autorizados
+                amplían el límite de registro de pagos, sin modificar
+                el importe comercial de la OC.
+            </small>
+
+        </div>
+
+    </section>
+
+    {% endif %}
+
     <div class="row g-3">
         <div class="col-12 col-xl-4 order-1">
             <section class="sv-card h-100">
@@ -501,7 +673,7 @@
                             </button>
                             {% endif %}
 
-                            {% if compra.no_conformidad.all|length == 0 %}
+                            {% if puede_registrar_pago %}
                             <button id="myBtn" name="envio" type="submit"
                                     class="sv-btn sv-btn-success">
                                 <i class="fa-solid fa-floppy-disk"></i>Registrar pago

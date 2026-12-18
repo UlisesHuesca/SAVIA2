@@ -98,7 +98,7 @@
                                    multiple>
 
                             <span class="sv-cell-subtitle d-block mt-2">
-                                Selecciona los archivos XML correspondientes a los PDF.
+                                Selecciona los archivos XML correspondientes.
                             </span>
 
                             <div id="xmlSeleccionados"
@@ -137,7 +137,7 @@
 
             <div class="alert alert-info mt-3 mb-0" role="note">
                 <i class="fa-solid fa-circle-info me-2"></i>
-                Verifica que cada complemento tenga su archivo PDF y XML correspondiente.
+                Verifica que cada complemento tenga su XML correspondiente.
             </div>
         </div>
 
@@ -163,10 +163,18 @@
     </form>
 </div>
 
+
+<style>
+    #complemento_xml.sv-dragover,
+    .sv-card-body.sv-dragover {
+        border: 2px dashed #0d6efd !important;
+        background-color: rgba(13, 110, 253, 0.06);
+        border-radius: 0.5rem;
+        transition: all 0.15s ease-in-out;
+    }
+</style>
+
 <script src="//cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-
-
-
 
 <script>
 (function () {
@@ -177,10 +185,24 @@
     const form = document.getElementById('complementosForm');
     const submitButton = document.getElementById('btnRegistrarComplementos');
 
-    function mostrarArchivos(input, output, etiqueta) {
-        if (!input || !output) {
-            return;
+    const xmlCardBody = xmlInput ? xmlInput.closest('.sv-card-body') : null;
+
+    function esArchivoXml(file) {
+        if (!file || !file.name) return false;
+
+        const nombre = file.name.toLowerCase();
+        if (!nombre.endsWith('.xml')) return false;
+
+        const tipo = (file.type || '').toLowerCase();
+        if (tipo && tipo !== 'text/xml' && tipo !== 'application/xml' && tipo !== 'application/octet-stream' && !tipo.includes('xml')) {
+            return false;
         }
+
+        return true;
+    }
+
+    function mostrarArchivos(input, output, etiqueta) {
+        if (!input || !output) return;
 
         const archivos = Array.from(input.files || []);
 
@@ -199,33 +221,138 @@
         output.classList.remove('d-none');
     }
 
+    function asignarArchivosAInput(input, archivos) {
+        if (!input) return;
+
+        try {
+            const dt = new DataTransfer();
+            archivos.forEach(function (archivo) {
+                dt.items.add(archivo);
+            });
+            input.files = dt.files;
+        } catch (error) {
+            input.value = '';
+        }
+    }
+
+    function procesarArchivosXml(filesOrFileList) {
+        if (!xmlInput) return;
+
+        const archivos = Array.from(filesOrFileList || []);
+        const validos = [];
+        const rechazados = [];
+
+        archivos.forEach(function (archivo) {
+            if (esArchivoXml(archivo)) {
+                validos.push(archivo);
+            } else {
+                rechazados.push(archivo.name || 'Archivo sin nombre');
+            }
+        });
+
+        if (rechazados.length > 0) {
+            Swal.fire({
+                title: 'Archivos no permitidos',
+                text: 'Solo se permiten archivos .xml. Se rechazaron: ' + rechazados.join(', '),
+                icon: 'error'
+            });
+        }
+
+        asignarArchivosAInput(xmlInput, validos);
+        mostrarArchivos(xmlInput, xmlOutput, 'XML seleccionados');
+    }
+
+    xmlInput?.addEventListener('change', function () {
+        procesarArchivosXml(xmlInput.files);
+    });
+
     pdfInput?.addEventListener('change', function () {
         mostrarArchivos(pdfInput, pdfOutput, 'PDF seleccionados');
     });
 
-    xmlInput?.addEventListener('change', function () {
-        mostrarArchivos(xmlInput, xmlOutput, 'XML seleccionados');
-    });
+    function manejarDragEnterOver(event) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.dataTransfer) {
+            event.dataTransfer.dropEffect = 'copy';
+        }
+        if (xmlCardBody) xmlCardBody.classList.add('sv-dragover');
+        if (xmlInput) xmlInput.classList.add('sv-dragover');
+    }
+
+    function manejarDragLeave(event) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (xmlCardBody) xmlCardBody.classList.remove('sv-dragover');
+        if (xmlInput) xmlInput.classList.remove('sv-dragover');
+    }
+
+    function manejarDrop(event) {
+        event.preventDefault();
+        event.stopPropagation();
+
+        if (xmlCardBody) xmlCardBody.classList.remove('sv-dragover');
+        if (xmlInput) xmlInput.classList.remove('sv-dragover');
+
+        const archivos = event.dataTransfer ? event.dataTransfer.files : null;
+        procesarArchivosXml(archivos);
+    }
+
+    if (xmlInput) {
+        xmlInput.addEventListener('dragenter', manejarDragEnterOver);
+        xmlInput.addEventListener('dragover', manejarDragEnterOver);
+        xmlInput.addEventListener('dragleave', manejarDragLeave);
+        xmlInput.addEventListener('drop', manejarDrop);
+    }
+
+    if (xmlCardBody && xmlCardBody !== xmlInput) {
+        xmlCardBody.addEventListener('dragenter', manejarDragEnterOver);
+        xmlCardBody.addEventListener('dragover', manejarDragEnterOver);
+        xmlCardBody.addEventListener('dragleave', manejarDragLeave);
+        xmlCardBody.addEventListener('drop', manejarDrop);
+    }
 
     form?.addEventListener('submit', function (event) {
+        const archivosXml = xmlInput ? Array.from(xmlInput.files || []) : [];
+        const archivosXmlInvalidos = archivosXml.filter(function (archivo) {
+            return !esArchivoXml(archivo);
+        });
+
+        if (archivosXmlInvalidos.length > 0) {
+            event.preventDefault();
+
+            const validos = archivosXml.filter(esArchivoXml);
+            asignarArchivosAInput(xmlInput, validos);
+            mostrarArchivos(xmlInput, xmlOutput, 'XML seleccionados');
+
+            Swal.fire({
+                title: 'Archivos no permitidos',
+                text: 'Solo se permiten archivos .xml. Se han quitado los archivos inválidos.',
+                icon: 'error'
+            });
+            return;
+        }
+
         const totalPdf = pdfInput?.files.length || 0;
-        const totalXml = xmlInput?.files.length || 0;
+        const totalXml = archivosXml.length;
 
         if (!totalPdf && !totalXml) {
             event.preventDefault();
 
             Swal.fire({
                 title: 'Archivos requeridos',
-                text: 'Debes seleccionar al menos un complemento PDF o XML.',
+                text: 'Debes seleccionar al menos un complemento XML.',
                 icon: 'warning'
             });
 
             return;
         }
 
-        submitButton.disabled = true;
-        submitButton.innerHTML =
-            '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Cargando…';
+        if (submitButton) {
+            submitButton.disabled = true;
+            submitButton.innerHTML =
+                '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Cargando…';
+        }
     });
 })();
 </script>

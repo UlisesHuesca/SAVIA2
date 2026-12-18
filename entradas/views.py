@@ -12,6 +12,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.template.loader import render_to_string
 from django.urls import reverse
+from django.utils import timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from compras.utils import usuario_puede_eliminar_evidencia
@@ -25,6 +26,8 @@ from requisiciones.models import Salidas, ArticulosRequisitados
 from requisiciones.views import get_image_base64
 from .models import Entrada, EntradaArticulo, Reporte_Calidad, No_Conformidad, NC_Articulo, Tipo_Nc
 from .forms import EntradaArticuloForm, Reporte_CalidadForm, NoConformidadForm, NC_ArticuloForm, Cierre_NCForm
+from .notificaciones import notificar_nc_comprador
+from functools import partial
 from proveedores_externos.forms import UploadFileForm
 from tesoreria.models import Pago, AjusteProveedor
 from user.models import Profile
@@ -1317,25 +1320,49 @@ def productos_nc(request, pk):
 def cierre_nc(request, pk):
 
     pk_perfil = request.session.get('selected_profile_id')
-    perfil = Profile.objects.get(id=pk_perfil)
+    perfil = get_object_or_404(Profile, id=pk_perfil)
 
     nc = get_object_or_404(No_Conformidad, id=pk)
     oc = nc.oc
+  
+    # 1. BLOQUEAR OBJETOS DURANTE EL POST
+
+    if request.method == 'POST':
+
+        # Bloquear primero la OC para mantener el mismo
+        # orden de bloqueo utilizado en Tesorería.
+
+        oc = get_object_or_404(Compra.objects.select_for_update(), id=nc.oc_id)
+
+        nc = get_object_or_404(No_Conformidad.objects.select_for_update(), id=pk, oc=oc)
+
+        if nc.fecha_cierre:
+            messages.error(request,'Esta NC ya fue cerrada.')
+            return redirect('matriz-nc')
+
+    # 2. IDENTIFICAR TIPO DE NO CONFORMIDAD
+
+    es_administrativa = bool(nc.tipo_nc_id and (nc.tipo_nc.nombre or '').strip().lower() == 'administrativa')
 
     articulos_nc = NC_Articulo.objects.filter(nc=nc).select_related('articulo_comprado')
 
+ 
+    # 3. RECUPERAR AJUSTE EXISTENTE
+  
+
+    ajuste_existente = None
+
+    if es_administrativa:
+
+        ajuste_existente = AjusteProveedor.objects.filter(nc=nc, oc=oc, origen__in=AjusteProveedor.ORIGENES_REGULARIZACION).first()
+
+   
+    # 4. FORMULARIO
+    
+
     form = Cierre_NCForm(instance=nc)
 
-    if request.method == "POST":
-
-        # Bloquear la NC y la OC durante el cierre
-        nc = No_Conformidad.objects.select_for_update().get(id=pk)
-        oc = Compra.objects.select_for_update().get(id=nc.oc_id)
-
-        # Evitar duplicidad de cierres
-        if nc.fecha_cierre:
-            messages.error(request, 'Esta NC ya fue cerrada.')
-            return redirect('matriz-nc')
+    if request.method == 'POST':
 
         form = Cierre_NCForm(request.POST, request.FILES, instance=nc)
 
@@ -1345,12 +1372,119 @@ def cierre_nc(request, pk):
 
             nombre_cierre = str(nc.cierre).strip().lower()
 
-            # Identificar si existen pagos efectivos
-            tiene_pagos = Pago.objects.filter(oc=oc, hecho=True, eliminado=False, spei_devuelto=False, monto__gt=0).exclude(tipo__nombre='ABONO').exists()
+            # ===========================================
+            # 5. NO CONFORMIDAD ADMINISTRATIVA
+            # ===========================================
 
-            # ============================================
-            # 1. REACTIVAR ENTRADA
-            # ============================================
+            if es_administrativa:
+
+                # Las NC administrativas únicamente
+                # admiten resoluciones financieras.
+
+                if nombre_cierre not in ['regresar monto', 'saldo a favor']:
+
+                    messages.error(
+                        request,
+                        'Una NC administrativa requiere '
+                        'una resolución financiera.'
+                    )
+
+                    return redirect('cierre-nc', pk=pk)
+
+                # Identificar el mecanismo de recuperación.
+
+                tipo_ajuste = ('DEVOLUCION' if nombre_cierre == 'regresar monto' else 'SALDO_FAVOR')
+
+                # Recuperar el ajuste generado cuando
+                # Tesorería solicitó la regularización.
+
+                try:
+
+                    ajuste = (AjusteProveedor.objects.select_for_update().get(
+                            nc=nc,
+                            oc=oc,
+                            origen__in=(
+                                AjusteProveedor.ORIGENES_REGULARIZACION
+                            )
+                        )
+                    )
+
+                except AjusteProveedor.DoesNotExist:
+
+                    messages.error(request,'Esta NC administrativa no tiene una regularización asociada.')
+
+                    return redirect('cierre-nc', pk=pk)
+
+                except AjusteProveedor.MultipleObjectsReturned:
+
+                    messages.error(request,'Esta NC tiene más de una regularización asociada. Es necesario revisar los registros.')
+
+                    return redirect('cierre-nc', pk=pk)
+
+                # Verificar que no haya sido rechazada.
+
+                if ajuste.esta_aprobado is False:
+
+                    messages.error(request,'La regularización fue rechazada por la Superintendencia de Tesorería.')
+
+                    return redirect('matriz-nc')
+
+                # Evitar modificar una resolución previamente definida.
+
+                if ajuste.tipo and ajuste.tipo != tipo_ajuste:
+
+                    messages.warning(request,'Esta regularización ya tiene una resolución financiera definida.')
+
+                    return redirect('matriz-nc')
+
+                # =======================================
+                # DEFINIR TIPO DE RECUPERACIÓN
+                # =======================================
+
+                if ajuste.tipo != tipo_ajuste:
+
+                    ajuste.tipo = tipo_ajuste
+
+                    ajuste.save(update_fields=['tipo'])
+
+                # Guardar la resolución de la NC.
+                # Todavía no establecer fecha_cierre.
+
+                nc.save(update_fields=['cierre'])
+
+                
+                # MENSAJE SEGÚN ESTADO DE AUTORIZACIÓN
+
+                if ajuste.esta_aprobado is None:
+
+                    messages.success(
+                        request,f'Se ha definido la recuperación financiera del ajuste AJ-{ajuste.id} como {ajuste.get_tipo_display()}. Pendiente de autorización por Tesorería.'
+                    )
+
+                else:
+
+                    messages.success(
+                        request,f'Se ha definido la recuperación financiera del ajuste AJ-{ajuste.id} como {ajuste.get_tipo_display()}. La regularización está autorizada.'
+                        )
+
+                return redirect('matriz-nc')
+
+            # ===========================================
+            # 6. NO CONFORMIDAD OPERATIVA
+            # ===========================================
+
+            # Identificar si existen pagos efectivos.
+
+            tiene_pagos = Pago.objects.filter(
+                oc=oc,
+                hecho=True,
+                eliminado=False,
+                spei_devuelto=False,
+                monto__gt=0
+            ).exclude(tipo__nombre='ABONO').exists()
+
+           
+            # 6.1. REACTIVAR ENTRADA
 
             if nc.cierre.id == 3:
 
@@ -1358,40 +1492,44 @@ def cierre_nc(request, pk):
 
                 for articulo_nc in articulos_nc:
 
-                    producto = articulo_nc.articulo_comprado
+                    producto = (ArticuloComprado.objects.select_for_update().get(id=articulo_nc.articulo_comprado_id))
 
                     producto.entrada_completa = False
 
                     producto.cantidad_pendiente = ((producto.cantidad_pendiente or 0) - articulo_nc.cantidad)
 
                     if producto.cantidad_pendiente < 0:
+
                         messages.error(request,'La cantidad pendiente no puede ser negativa.')
+
                         transaction.set_rollback(True)
+
                         return redirect('cierre-nc', pk=pk)
 
-                    producto.save(update_fields=['entrada_completa', 'cantidad_pendiente'])
+                    producto.save(update_fields=['entrada_completa','cantidad_pendiente'])
 
                 oc.save(update_fields=['entrada_completa'])
 
-            # ============================================
-            # 2. REGRESAR MONTO O SALDO A FAVOR
-            # ============================================
+            # 6.2. REGRESAR MONTO O SALDO A FAVOR
 
             elif nombre_cierre in ['regresar monto', 'saldo a favor']:
 
                 if not oc.pagada:
-                    messages.error(request,'La OC debe estar totalmente pagada.')
+
+                    messages.error(request, 'La OC debe estar totalmente pagada.')
+
                     return redirect('cierre-nc', pk=pk)
 
                 if AjusteProveedor.objects.filter(nc=nc).exists():
+
                     messages.error(request, 'Esta NC ya tiene un ajuste financiero.')
+
                     return redirect('matriz-nc')
 
-                tipo_ajuste = (
-                    'DEVOLUCION'
-                    if nombre_cierre == 'regresar monto'
-                    else 'SALDO_FAVOR'
-                )
+                tipo_ajuste = ('DEVOLUCION' if nombre_cierre == 'regresar monto' else 'SALDO_FAVOR')
+
+                # En una NC operativa sí se crea
+                # un nuevo objeto AjusteProveedor.
 
                 ajuste = AjusteProveedor(
                     oc=oc,
@@ -1400,63 +1538,72 @@ def cierre_nc(request, pk):
                     tipo=tipo_ajuste,
                     monto=form.cleaned_data['monto_ajuste'],
                     motivo=form.cleaned_data['motivo_ajuste'],
-                    comprobante_pdf=form.cleaned_data.get('comprobante_ajuste'),
+                    comprobante_pdf=form.cleaned_data.get(
+                        'comprobante_ajuste'
+                    ),
                     creado_por=perfil,
                     esta_aprobado=None
                 )
 
                 ajuste.save()
 
-            # 3. MATERIAL NO ENTREGADO
+            # ===========================================
+            # 6.3. MATERIAL NO ENTREGADO
+            # ===========================================
 
             elif nombre_cierre == 'material no entregado':
-
                 if oc.pagada:
-                    messages.error(request, 'Debes seleccionar una resolución financiera.')
+                    messages.error(request,'Debes seleccionar una resolución financiera.')
                     return redirect('cierre-nc', pk=pk)
 
                 if tiene_pagos:
-                    messages.error(request, 'El tratamiento de OC parcialmente pagadas aún no está habilitado.')
+
+                    messages.error(request,'El tratamiento de OC parcialmente pagadas aún no está habilitado.')
                     return redirect('cierre-nc', pk=pk)
 
                 oc.entrada_completa = False
 
                 for articulo_nc in articulos_nc:
 
-                    producto = articulo_nc.articulo_comprado
-
+                    producto = (ArticuloComprado.objects.select_for_update().get(id=articulo_nc.articulo_comprado_id))
                     producto.entrada_completa = False
-
-                    producto.cantidad_pendiente = ((producto.cantidad_pendiente or 0) - articulo_nc.cantidad)
+                    producto.cantidad_pendiente = ((producto.cantidad_pendiente or 0)- articulo_nc.cantidad)
 
                     if producto.cantidad_pendiente < 0:
-                        messages.error(request, 'La cantidad pendiente no puede ser negativa.')
+
+                        messages.error(request,'La cantidad pendiente no puede ser negativa.')
+
                         transaction.set_rollback(True)
+
                         return redirect('cierre-nc', pk=pk)
 
-                    producto.save(update_fields=['entrada_completa', 'cantidad_pendiente'])
+                    producto.save(update_fields=['entrada_completa','cantidad_pendiente'])
 
                 oc.save(update_fields=['entrada_completa'])
+
+            # 6.4. RESOLUCIÓN NO VÁLIDA
 
             else:
                 messages.error(request,'La resolución seleccionada no es válida.')
                 return redirect('cierre-nc', pk=pk)
-
            
-            # CIERRE DEFINITIVO DE LA NC
-            
-
+            # 7. CIERRE DEFINITIVO DE LA NC OPERATIVA
+           
             nc.fecha_cierre = date.today()
 
             nc.save(update_fields=['cierre', 'fecha_cierre'])
-            messages.success(request,'Has cerrado la No Conformidad correctamente.')
+
+            messages.success(request, 'Has cerrado la No Conformidad correctamente.')
 
             return redirect('matriz-nc')
+
 
     context = {
         'form': form,
         'nc': nc,
         'articulos_nc': articulos_nc,
+        'es_administrativa': es_administrativa,
+        'ajuste_existente': ajuste_existente,
     }
 
     return render(request, 'entradas/cierre_nc.html', context)
@@ -1525,6 +1672,7 @@ def productos(request, pk):
     return render(request, 'entradas/productos.html', context)
 
 @perfil_seleccionado_required
+@transaction.atomic
 def no_conformidad(request, pk):
     # Obtén la compra y el perfil asociado con la sesión actual
     compra = Compra.objects.get(id=pk)
@@ -1545,95 +1693,110 @@ def no_conformidad(request, pk):
         for producto in articulos
     ]
 
-    no_conformidad = No_Conformidad.objects.filter(
-        oc=compra,
-        almacenista=perfil,
-        completo=False
-    ).first()
+    no_conformidad = No_Conformidad.objects.filter(oc=compra, almacenista=perfil, completo=False).first()
 
-    articulos_nc = (
-        NC_Articulo.objects.filter(nc=no_conformidad)
-        if no_conformidad
-        else NC_Articulo.objects.none()
-    )
+    articulos_nc = (NC_Articulo.objects.filter(nc=no_conformidad) if no_conformidad else NC_Articulo.objects.none())
 
     form = NC_ArticuloForm()
     form2 = NoConformidadForm()
     # Si el método de la petición es POST, procesar el formulario
-    if request.method == "POST":
+    if request.method == 'POST':
+
+        # 1. VALIDAR EXISTENCIA DE LA NC
         if no_conformidad is None:
-            messages.error(request, "Debes agregar al menos un artículo a la No Conformidad.")
+
+            messages.error(request, 'Debes agregar al menos un artículo a la No Conformidad.')
+
             return redirect('no-conformidad', pk=compra.id)
-       
-        form2 = NoConformidadForm(request.POST, instance = no_conformidad)
+
+        # Bloquear la NC para evitar que se complete dos veces.
+
+        no_conformidad = (No_Conformidad.objects.select_for_update().filter(id=no_conformidad.id, completo=False).first())
+
+        if no_conformidad is None:
+
+            messages.warning(request, 'Esta No Conformidad ya fue procesada.')
+
+            return redirect('pendientes_entrada')
+
+    
+        # 2. VALIDAR FORMULARIO
+    
+        form2 = NoConformidadForm(request.POST,instance=no_conformidad)
 
         if form2.is_valid():
+
             no_conf = form2.save(commit=False)
 
             articulos_comprados = ArticuloComprado.objects.filter(oc=compra)
 
-            num_art_comprados =articulos_comprados.count()
+            num_art_comprados = articulos_comprados.count()
+
+            # 3. ACTUALIZAR ARTÍCULOS
+            
 
             for articulo in articulos_nc:
+
                 articulo_comprado = articulos_comprados.get(producto=articulo.articulo_comprado.producto)
-               
-                total_cantidad = EntradaArticulo.objects.filter(entrada__oc = compra, articulo_comprado = articulo.articulo_comprado).aggregate(total=Sum('cantidad'))['total']
-               
-                
+
+                total_cantidad = EntradaArticulo.objects.filter(entrada__oc=compra, articulo_comprado=articulo.articulo_comprado).aggregate(
+                    total=Sum('cantidad')
+                )['total']
+
                 cantidad_entradas = total_cantidad or 0
-              
+
                 articulo_requisitado = ArticulosRequisitados.objects.get(req=compra.req, producto=articulo.articulo_comprado.producto.producto)
+
                 if articulo_comprado.cantidad_pendiente is None:
+
                     articulo_comprado.cantidad_pendiente = 0
-                #Todo esto debería de pasar solo si la NC ya no se va a recibir es decir si el tipo de la conformidad = Material no disponible
-                if articulo_comprado.cantidad == (articulo.cantidad + cantidad_entradas): 
+
+                # Evaluar si se completó la entrada considerando
+                # la cantidad recibida y la cantidad en NC.
+
+                if articulo_comprado.cantidad == (articulo.cantidad + cantidad_entradas):
+
                     articulo_comprado.entrada_completa = True
+
                 articulo_comprado.seleccionado = False
                 articulo_requisitado.sel_comp = False
-                articulo_comprado.save(update_fields=['entrada_completa','seleccionado','cantidad_pendiente',])
-                articulo_requisitado.save(update_fields=['sel_comp',])
-                static_path = settings.STATIC_ROOT
-                #Generación de correo
-                img_path = os.path.join(static_path,'images','SAVIA_Logo.png')
-                img_path2 = os.path.join(static_path,'images','logo_vordcab.jpg')
-       
-                image_base64 = get_image_base64(img_path)
-                logo_v_base64 = get_image_base64(img_path2)
-                # Crear el mensaje HTML
-                html_message = f"""
-                <html>
-                    <head>
-                        <meta charset="UTF-8">
-                    </head>
-                    <body>
-                        <p><img src="data:image/jpeg;base64,{logo_v_base64}" alt="Imagen" style="width:100px;height:auto;"/></p>
-                        <p>Estimado {no_conf.oc.creada_por.staff.staff.first_name} {no_conf.oc.creada_por.staff.staff.last_name},</p>
-                        <p>Estás recibiendo este correo porque no se levantado una NC de tu OC: {no_conf.oc.folio}| Req: {no_conf.oc.req.folio}</p>
-                        <p>indicando que es una NC de tipo "{no_conf.tipo_nc.nombre}" por el siguiente motivo {no_conf.comentario}</p>
-                        <p>El siguiente paso del sistema: Dar seguimiento a NC</p>
-                        <p><img src="data:image/png;base64,{image_base64}" alt="Imagen" style="width:50px;height:auto;border-radius:50%"/></p>
-                        <p>Este mensaje ha sido automáticamente generado por SAVIA 2.0</p>
-                    </body>
-                </html>
-                """
-                email = EmailMessage(
-                    f'Compra| No conformidad {no_conf.id} OC {no_conf.oc.folio}',
-                    body=html_message,
-                    from_email = 'savia@vordcab.com',
-                    to =['ulises_huesc@hotmail.com' ,],#no_conf.oc.proveedor.email,no_conf.oc.creada_por.staff.staff.email,],
-                    headers={'Content-Type': 'text/html'}
-                    )
-                email.content_subtype = "html " # Importante para que se interprete como HTML
-                email.send()
-            evalua_entrada_completa(articulos_comprados,num_art_comprados, compra)
+
+                articulo_comprado.save(update_fields=['entrada_completa','seleccionado','cantidad_pendiente'])
+
+                articulo_requisitado.save(update_fields=['sel_comp'])
+
+        
+            # 4. EVALUAR ENTRADA COMPLETA
+        
+
+            evalua_entrada_completa(articulos_comprados,num_art_comprados,compra)
+
+        
+            # 5. COMPLETAR NO CONFORMIDAD
+        
+
+            ahora = timezone.localtime()
+
             no_conf.completo = True
-            no_conf.nc_date = date.today()
-            no_conf.nc_hora = datetime.now().time()
-            no_conf.save(update_fields=['completo','nc_date','nc_hora'])
-            messages.success(request,'Has completado la No Conformidad de manera exitosa')
+            no_conf.nc_date = ahora.date()
+            no_conf.nc_hora = ahora.time()
+
+            no_conf.save(update_fields=['tipo_nc','comentario','completo','nc_date','nc_hora'])
+
+            # 6. NOTIFICAR AL COMPRADOR
+        
+            transaction.on_commit(partial(notificar_nc_comprador,request,no_conf))
+
+            # 7. CONFIRMAR OPERACIÓN
+        
+
+            messages.success(request,'Has completado la No Conformidad de manera exitosa.')
+
             return redirect('pendientes_entrada')
+
         else:
-            messages.error(request,'No está validando')
+
+            messages.error(request,'No fue posible validar la No Conformidad.')
     
 
 
