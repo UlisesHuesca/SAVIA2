@@ -1476,7 +1476,6 @@ def reporte_solicitudes_api(request):
     limit = int(request.query_params.get("limit", 2000))
     fecha_inicio = request.query_params.get("fecha_inicio")
     folio = request.query_params.get("folio")
-    print(fecha_inicio)
     salidas_qs = (
         Salidas.objects
         .select_related(
@@ -1504,11 +1503,8 @@ def reporte_solicitudes_api(request):
         .exclude(vale_salida__folio__isnull=True)
 
     )
-    #print(salidas_qs)
-    
 
     if fecha_inicio:
-        print('estoy entrando a filtrar por fecha')
         salidas_qs = salidas_qs.filter(
             vale_salida__created_at__gte=fecha_inicio
         )
@@ -1528,9 +1524,7 @@ def reporte_solicitudes_api(request):
         id__gt=last_id
     ).order_by("id")
 
-    #print(salidas_qs)
     salidas = salidas_qs[:limit]
-    #print(salidas)
     data = []
 
     for salida in salidas:
@@ -1538,7 +1532,6 @@ def reporte_solicitudes_api(request):
         order = vale.solicitud if vale else None
         material_recibido_por = ""
         #proyecto, subproyecto, comentarios y observaciones
-        print(order)
         proyecto = order.proyecto if order else None
         contrato = (getattr(proyecto, "contrato", None) if proyecto else None)
 
@@ -1678,7 +1671,6 @@ def reporte_solicitudes_api(request):
             "cantidad_de_material": salida.cantidad or 0,
             "precio_unitario": precio_unitario,
         }
-        print(item)
         serializer = ReporteSolicitudesSerializer(data=item)
         serializer.is_valid(raise_exception=True)
 
