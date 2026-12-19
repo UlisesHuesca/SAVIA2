@@ -7,11 +7,35 @@
 <html>
 <head>
 {% block title %}Control Bancos{% endblock %}
+
 </head>
 <body>
 
 {% block content %}
-
+<style>
+    .sv-hora-cell {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        white-space: nowrap;
+    }
+    .sv-hora-cell .sv-hora-text {
+        font-variant-numeric: tabular-nums;
+        line-height: 1;
+    }
+    .sv-hora-cell .sv-hora-input-wrap {
+        width: 94px;
+        flex-shrink: 0;
+    }
+    .sv-hora-cell .sv-hora-input-wrap input {
+        height: 28px;
+        padding: 0.15rem 0.35rem;
+        font-size: 0.8rem;
+    }
+    .sv-hora-cell .sv-btn-icon {
+        flex-shrink: 0;
+    }
+</style>
 
 <div class="sv-page sv-page-with-navbar">
     <header class="sv-page-header">
@@ -212,78 +236,141 @@
         <div><strong class="sv-cell-title">Generando reporte</strong><span class="sv-cell-subtitle">Por favor espera… <i class="fa-solid fa-mug-hot"></i></span></div>
     </div>
 </div>
-
 <div class="card sv-card mt-3">
     <div class="card-header sv-card-header">
         <div>
             <h2 class="sv-card-title"><i class="fa-solid fa-money-bill-transfer"></i> Movimientos de la cuenta</h2>
             <p class="sv-cell-subtitle mb-0">Cargos, abonos y referencias asociadas.</p>
         </div>
+        <div class="dropdown">
+            <button type="button" class="sv-btn sv-btn-outline dropdown-toggle"
+                    data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
+                <i class="fa-solid fa-table-columns"></i> Columnas
+            </button>
+            <div class="dropdown-menu dropdown-menu-end p-2 shadow sv-control-columns-menu">
+                <div class="small fw-bold text-muted px-2 py-1">Mostrar columnas</div>
+                <label class="dropdown-item d-flex align-items-center gap-2">
+                    <input class="form-check-input mt-0" type="checkbox" data-column-toggle="fecha" checked> Fecha
+                </label>
+                <label class="dropdown-item d-flex align-items-center gap-2">
+                    <input class="form-check-input mt-0" type="checkbox" data-column-toggle="hora" checked> Hora
+                </label>
+                <label class="dropdown-item d-flex align-items-center gap-2">
+                    <input class="form-check-input mt-0" type="checkbox" data-column-toggle="empresa" checked> Empresa/Colaborador
+                </label>
+                <label class="dropdown-item d-flex align-items-center gap-2">
+                    <input class="form-check-input mt-0" type="checkbox" data-column-toggle="folio" checked> Folio
+                </label>
+                <label class="dropdown-item d-flex align-items-center gap-2">
+                    <input class="form-check-input mt-0" type="checkbox" data-column-toggle="concepto" checked> Concepto/Servicio
+                </label>
+                <label class="dropdown-item d-flex align-items-center gap-2">
+                    <input class="form-check-input mt-0" type="checkbox" data-column-toggle="proyecto" checked> Proyecto
+                </label>
+                <label class="dropdown-item d-flex align-items-center gap-2">
+                    <input class="form-check-input mt-0" type="checkbox" data-column-toggle="subproyecto" checked> Subproyecto
+                </label>
+                <label class="dropdown-item d-flex align-items-center gap-2">
+                    <input class="form-check-input mt-0" type="checkbox" data-column-toggle="distrito" checked> Distrito
+                </label>
+                <label class="dropdown-item d-flex align-items-center gap-2">
+                    <input class="form-check-input mt-0" type="checkbox" data-column-toggle="cargo" checked> Cargo
+                </label>
+                <label class="dropdown-item d-flex align-items-center gap-2">
+                    <input class="form-check-input mt-0" type="checkbox" data-column-toggle="abono" checked> Abono
+                </label>
+                <label class="dropdown-item d-flex align-items-center gap-2">
+                    <input class="form-check-input mt-0" type="checkbox" data-column-toggle="eliminar" checked> Eliminar
+                </label>
+                <label class="dropdown-item d-flex align-items-center gap-2">
+                    <input class="form-check-input mt-0" type="checkbox" data-column-toggle="comentario" checked> Comentario Pago
+                </label>
+                <label class="dropdown-item d-flex align-items-center gap-2">
+                    <input class="form-check-input mt-0" type="checkbox" data-column-toggle="activo" checked> Activo Fijo
+                </label>
+                <label class="dropdown-item d-flex align-items-center gap-2">
+                    <input class="form-check-input mt-0" type="checkbox" data-column-toggle="editar" checked> Editar
+                </label>
+                <div class="dropdown-divider"></div>
+                <button type="button" class="dropdown-item text-center" id="resetControlBankColumns">
+                    <i class="fa-solid fa-arrow-rotate-left me-1"></i> Restablecer vista compacta
+                </button>
+            </div>
+        </div>
     </div>
     <div class="table-responsive sv-table-wrap">
         <table class="table table-hover sv-table sv-table-xwide bg-white">
-            <thead>
+           <thead>
                 <tr>
-                    <th class="d-none d-lg-table-cell">Fecha</th>
-                    <!--<th>Hora</th>
-                    <th>Editar</th>-->
-                    <th>Empresa/Colaborador</th>
-                    <th>Folio</th>
-                    <th scope="col">Concepto/Servicio</th>
-                    <th>Proyecto</th>
-                    <th>Subproyecto</th>
-                    <th>Distrito</th>
-                    <th>Cargo</th>
-                    <th>Abono</th>
-                    <th>Eliminar</th>
-                    <th>Comentario Pago</th>
-                    <th>Activo Fijo</th>
-                    <th>Editar</th>
+                    <th class="sv-col-fecha d-none d-lg-table-cell">Fecha</th>
+                    <th class="sv-col-hora">Hora</th>
+                    {% comment %} <th>Editar</th>--> {% endcomment %}
+                    <th class="sv-col-empresa">Empresa/Colaborador</th>
+                    <th class="sv-col-folio">Folio</th>
+                    <th class="sv-col-concepto" scope="col">Concepto/Servicio</th>
+                    <th class="sv-col-proyecto">Proyecto</th>
+                    <th class="sv-col-subproyecto">Subproyecto</th>
+                    <th class="sv-col-distrito">Distrito</th>
+                    <th class="sv-col-cargo">Cargo</th>
+                    <th class="sv-col-abono">Abono</th>
+                    <th class="sv-col-eliminar">Eliminar</th>
+                    <th class="sv-col-comentario">Comentario Pago</th>
+                    <th class="sv-col-activo">Activo Fijo</th>
+                    <th class="sv-col-editar">Editar</th>
                 </tr>
             </thead>
             <tbody>
                 {% for pago in pagos_list %}
                 <tr>
-                    <td class="d-none d-lg-table-cell">{{ pago.pagado_real }}</td>
-                    <td class="d-none" id="form_pagado_hora_{{ pago.id|unlocalize }}">
-                        <input type="text" class="form-control" 
-                            id="pagado_hora-input_{{ pago.id|unlocalize }}" 
-                            value="{{ pago.pagado_hora|time:'H:i:s.u' }}">
-                    </td>
-                   
+                    <td class="d-none d-lg-table-cell sv-col-fecha">{{ pago.pagado_real }}</td>
+                    <td class="sv-col-hora">
+                        <div class="sv-hora-cell">
+                            <div id="form_pagado_hora_{{ pago.id|unlocalize }}" class="sv-hora-input-wrap d-none">
+                                <input type="text" class="form-control form-control-sm"
+                                    id="pagado_hora-input_{{ pago.id|unlocalize }}"
+                                    value="{{ pago.pagado_hora|time:'H:i:s' }}">
+                            </div>
 
-                    <!-- Campo visible -->
-                    <!--<td class = "" id="pagado_hora_{{ pago.id|unlocalize }}">
-                        {{ pago.pagado_hora|time:'H:i:s.u' }}
+                            <span id="pagado_hora_{{ pago.id|unlocalize }}" class="sv-hora-text">
+                                {{ pago.pagado_hora|time:'H:i:s' }}
+                            </span>
+
+                            <button type="button" id="save_hora_{{ pago.id|unlocalize }}"
+                                    onclick="aceptar_edicion_hora('{{ pago.id|unlocalize }}')"
+                                    class="btn btn-outline-primary sv-btn sv-btn-icon sv-btn-success d-none">
+                                <i class="fa-regular fa-circle-check"></i>
+                            </button>
+
+                            <button id="cancel_edit_hora_{{ pago.id|unlocalize }}" type="button"
+                                    class="btn add-btn sv-btn sv-btn-icon sv-btn-danger d-none"
+                                    onclick="cancelar_edicion_hora('{{ pago.id|unlocalize }}')">
+                                <i class="fa-solid fa-circle-xmark"></i>
+                            </button>
+
+                            <a id="modificar_hora_{{ pago.id|unlocalize }}"
+                            class="btn btn-outline-info sv-btn sv-btn-icon sv-btn-outline"
+                            onclick="modificar_hora('{{ pago.id|unlocalize }}')">
+                                <i class="fa-duotone fa-solid fa-clock"></i>
+                            </a>
+                        </div>
                     </td>
-                    <td>
-                       
-                        <button type="button" id="save_hora_{{pago.id|unlocalize}}" onclick="aceptar_edicion_hora('{{pago.id|unlocalize}}')" class="btn btn-outline-primary d-none">
-                            <i class="fa-regular fa-circle-check"></i>
-                        </button>
-                        <button id="cancel_edit_hora_{{pago.id|unlocalize}}" type="button" class="btn add-btn sv-btn sv-btn-icon sv-btn-danger d-none" onclick="cancelar_edicion_hora('{{pago.id|unlocalize}}')">
-                            <i class="fa-solid fa-circle-xmark"></i>
-                        </button>
-                        <a id="modificar_hora_{{pago.id|unlocalize}}" class="btn btn-outline-info" onclick="modificar_hora('{{pago.id|unlocalize}}')">
-                            <i class="fa-duotone fa-solid fa-clock"></i>
-                        </a>
-                    </td>-->
-                
-                    <td>
+                    <td class="sv-col-empresa">
                         {{pago.cuenta.empresa.nombre}}{% if pago.detalles_comprobante and pago.detalles_comprobante.titular_cuenta_2 != "No disponible" %}{{pago.detalles_comprobante.titular_cuenta_2}}
                         {% elif pago.oc %} {{pago.oc.proveedor.nombre.razon_social}} 
                         {% elif pago.gasto %}  {% if pago.gasto.colaborador %} {{pago.gasto.colaborador.staff.staff.first_name}} {{pago.gasto.colaborador.staff.staff.last_name}} {% else %} {{pago.gasto.staff.staff.staff.first_name}} {{pago.gasto.staff.staff.staff.last_name}}{% endif %}
                         {% elif pago.viatico %} {% if pago.viatico.colaborador %} {{pago.viatico.colaborador.staff.staff.first_name}} {{pago.viatico.colaborador.staff.staff.last_name}}{% else %}{{pago.viatico.staff.staff.first_name}} {{pago.viatico.staff.staff.last_name}} {% endif %}
                         {% elif pago.empresa_beneficiario %} {{pago.empresa_beneficiario}}
-                        {% endif %}</td>
-                    <td>{% if pago.detalles_comprobante and pago.detalles_comprobante.cuenta_retiro != "No disponible"  %}{{pago.detalles_comprobante.motivo_pago}} 
+                        {% endif %}
+                    </td>
+                    <td class="sv-col-folio">
+                        {% if pago.detalles_comprobante and pago.detalles_comprobante.cuenta_retiro != "No disponible"  %}{{pago.detalles_comprobante.motivo_pago}} 
                         {% elif pago.oc %} OC{{pago.oc.folio}}
                         {% elif pago.gasto %} G{{pago.gasto.folio}}
                         {% elif pago.viatico %} V{{pago.viatico.folio}}
                         {% else %} {{pago.tipo}}
                         {% endif %}
                     </td>
-                    <td class="text-wrap">
+                    <td class="text-wrap sv-col-concepto">
                         {% if pago.spei_devuelto %}
                         <span class="badge bg-danger">
                             SPEI Devuelto
@@ -311,21 +398,19 @@
                         {% else %}
                             {{pago.comentario}}    
                         {% endif %}
-                        
-
                     </td>
                  
-                    <td> {% if pago.oc %}{{pago.oc.req.orden.proyecto.nombre}}{% elif pago.viatico %}{{pago.viatico.proyecto.nombre}}{% endif %}</td>
-                    <td> {% if pago.oc %}{{pago.oc.req.orden.subproyecto.nombre}}{% elif pago.viatico %}{{pago.viatico.subproyecto.nombre}}{% endif %}</td>
-                    <td> {% if pago.oc %}{{pago.oc.req.orden.distrito.nombre}}
+                    <td class="sv-col-proyecto"> {% if pago.oc %}{{pago.oc.req.orden.proyecto.nombre}}{% elif pago.viatico %}{{pago.viatico.proyecto.nombre}}{% endif %}</td>
+                    <td class="sv-col-subproyecto"> {% if pago.oc %}{{pago.oc.req.orden.subproyecto.nombre}}{% elif pago.viatico %}{{pago.viatico.subproyecto.nombre}}{% endif %}</td>
+                    <td class="sv-col-distrito"> {% if pago.oc %}{{pago.oc.req.orden.distrito.nombre}}
                         {% elif pago.gasto %}{{pago.gasto.distrito.nombre}}
                         {% elif pago.viatico %}{{pago.viatico.subproyecto.nombre}}
                         {% elif pago.distrito %} {{pago.distrito}}
                         {% endif %}</td>
                     
-                    <td class="text-end text-nowrap fw-semibold">{% if pago.tipo.nombre == null or pago.tipo.nombre == "CARGO" or pago.tipo.nombre == "TRANSFERENCIA" %}${{pago.monto|floatformat:2}}{% endif %}</td>
-                    <td class="text-end text-nowrap fw-semibold">{% if pago.tipo.nombre == "ABONO" %}${{pago.monto|floatformat:2}}{% endif %}</td>
-                    <td>
+                    <td class="text-end text-nowrap fw-semibold sv-col-cargo">{% if pago.tipo.nombre == null or pago.tipo.nombre == "CARGO" or pago.tipo.nombre == "TRANSFERENCIA" %}${{pago.monto|floatformat:2}}{% endif %}</td>
+                    <td class="text-end text-nowrap fw-semibold sv-col-abono">{% if pago.tipo.nombre == "ABONO" %}${{pago.monto|floatformat:2}}{% endif %}</td>
+                    <td class="sv-col-eliminar">
                         {% if not pago.oc and not pago.gasto and not pago.viatico %}
                         <form method="post" action="{% url 'eliminar_pago' pago.id|unlocalize %}">
                             {% csrf_token %}
@@ -338,12 +423,12 @@
                     <td class="d-none" id="form_comentario_{{pago.id|unlocalize}}">
                         <input type="textarea" class="form-control" id="comentario-input_{{ pago.id|unlocalize }}" value="{{ pago.comentario }}">
                     </td>
-                    <td class="" id="comentario_{{pago.id|unlocalize}}">{% if pago.comentario %}{{pago.comentario}}
+                    <td class="sv-col-comentario" id="comentario_{{pago.id|unlocalize}}">{% if pago.comentario %}{{pago.comentario}}
                         {% else %} No hay comentarios disponibles
                         {% endif %}
                     </td>
-                    <td>{% if pago.oc.req.orden.activo %}{{pago.oc.req.orden.activo.eco_unidad}}{% endif %}</td>
-                       <td>
+                    <td class="sv-col-activo">{% if pago.oc.req.orden.activo %}{{pago.oc.req.orden.activo.eco_unidad}}{% endif %}</td>
+                    <td class="sv-col-editar">
                         <button type="button" id="save_comment_{{pago.id|unlocalize}}" onclick="aceptar_edicion('{{pago.id|unlocalize}}')" class="btn btn-outline-primary sv-btn sv-btn-icon sv-btn-success d-none">
                             <i class="fa-regular fa-circle-check"></i>
                         </button>
@@ -404,6 +489,87 @@ var dataSpyList = [].slice.call(document.querySelectorAll('[data-bs-spy="scroll"
 dataSpyList.forEach(function (dataSpyEl) {
   bootstrap.ScrollSpy.getInstance(dataSpyEl)
     .refresh()
+});
+
+document.addEventListener('DOMContentLoaded', function () {
+    const columnDefaults = {
+        fecha: true,
+        empresa: true,
+        folio: true,
+        concepto: true,
+        hora: true,
+        proyecto: true,
+        subproyecto: true,
+        distrito: true,
+        cargo: true,
+        abono: true,
+        eliminar: true,
+        comentario: true,
+        activo: true,
+        editar: true
+    };
+    const columnStorageKey = 'saviaControlBancosColumnas';
+    let columnPreferences = Object.assign({}, columnDefaults);
+
+    try {
+        const savedPreferences = JSON.parse(localStorage.getItem(columnStorageKey));
+        if (savedPreferences && typeof savedPreferences === 'object') {
+            Object.keys(columnDefaults).forEach(function (column) {
+                if (typeof savedPreferences[column] === 'boolean') {
+                    columnPreferences[column] = savedPreferences[column];
+                }
+            });
+        }
+    } catch (error) {
+        localStorage.removeItem(columnStorageKey);
+    }
+
+    function updateColumn(column, visible) {
+        document.querySelectorAll('.sv-col-' + column).forEach(function (cell) {
+            if (column === 'fecha') {
+                // Preservar el comportamiento responsive original (oculta en < lg)
+                if (visible) {
+                    cell.classList.add('d-none', 'd-lg-table-cell');
+                } else {
+                    cell.classList.add('d-none');
+                    cell.classList.remove('d-lg-table-cell');
+                }
+            } else {
+                cell.classList.toggle('d-none', !visible);
+            }
+        });
+    }
+
+    const columnToggles = Array.from(document.querySelectorAll('[data-column-toggle]'));
+
+    function applyColumnPreferences() {
+        columnToggles.forEach(function (checkbox) {
+            const column = checkbox.dataset.columnToggle;
+            const visible = columnPreferences[column] === true;
+            checkbox.checked = visible;
+            updateColumn(column, visible);
+        });
+    }
+
+    columnToggles.forEach(function (checkbox) {
+        checkbox.addEventListener('change', function () {
+            const column = checkbox.dataset.columnToggle;
+            columnPreferences[column] = checkbox.checked;
+            updateColumn(column, checkbox.checked);
+            localStorage.setItem(columnStorageKey, JSON.stringify(columnPreferences));
+        });
+    });
+
+    const resetColumnsButton = document.getElementById('resetControlBankColumns');
+    if (resetColumnsButton) {
+        resetColumnsButton.addEventListener('click', function () {
+            columnPreferences = Object.assign({}, columnDefaults);
+            localStorage.setItem(columnStorageKey, JSON.stringify(columnPreferences));
+            applyColumnPreferences();
+        });
+    }
+
+    applyColumnPreferences();
 });
 
 function getCookie(name) {

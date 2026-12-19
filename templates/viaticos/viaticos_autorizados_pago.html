@@ -135,6 +135,11 @@
                     <div class="form-check mb-2">
                         <input class="form-check-input js-travel-column" type="checkbox" id="travel-col-colaborador"
                                data-column="colaborador" data-default="true" checked>
+                        <label class="form-check-label" for="travel-col-colaborador">Hora de autorizacion</label>
+                    </div>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input js-travel-column" type="checkbox" id="travel-col-colaborador"
+                               data-column="colaborador" data-default="true" checked>
                         <label class="form-check-label" for="travel-col-colaborador">Colaborador</label>
                     </div>
                     {% if usuario.tipo.nombre != 'CONTADOR' %}
@@ -159,7 +164,8 @@
                         <th class="sv-col-solicitante">Solicitado por</th>
                         <th class="sv-col-distrito">Distrito</th>
                         <th>Proyecto / Subproyecto</th>
-                        <th class="sv-col-fecha">Autorizado</th>
+                        <th class="sv-col-fecha">Fecha de Autorización</th>
+                        <th class="sv-col-fecha">Hora de Autorizacion</th>
                         <th class="sv-col-colaborador">Colaborador</th>
                         <th>Importes</th>
                         <th>Acciones</th>
@@ -183,6 +189,7 @@
                             </div>
                         </td>
                         <td class="sv-col-fecha">{{ viatico.approved_at2|date:"d/m/Y" }}</td>
+                        <td class="sv-col-hora">{{ viatico.approved_at2|time:"H:i:s" }}</td>
                         <td class="sv-col-colaborador">
                             {% if viatico.colaborador %}
                             {{ viatico.colaborador.staff.staff.first_name }} {{ viatico.colaborador.staff.staff.last_name }}

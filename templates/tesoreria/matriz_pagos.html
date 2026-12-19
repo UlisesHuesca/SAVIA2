@@ -23,7 +23,7 @@
             <p class="sv-page-subtitle">Consulta, valida y envía pagos a Control de Documentos.</p>
         </div>
     </header>
-
+ 
     <section class="sv-card mb-3">
         <div class="sv-card-header">
             <div>
@@ -253,6 +253,9 @@
                     <label class="dropdown-item d-flex align-items-center gap-2">
                         <input class="form-check-input mt-0" type="checkbox" data-column-toggle="fecha-control"> Fecha de control
                     </label>
+                    <label class="dropdown-item d-flex align-items-center gap-2">
+                        <input class="form-check-input mt-0" type="checkbox" data-column-toggle="vale-azul">Vale azul
+                    </label>
                     <div class="dropdown-divider"></div>
                     <button type="button" class="dropdown-item text-center" id="resetPaymentColumns">
                         <i class="fa-solid fa-arrow-rotate-left me-1"></i> Restablecer vista compacta
@@ -289,6 +292,7 @@
                     <!--<th scope="col">Facturas Completas</th>-->
                     
                     <th scope="col">Facturas</th>
+                    <th class="sv-col-vale-azul d-none">Vale azul</th>
                     <th class="sv-col-entrada d-none">Estado de entrada</th>
                     <th class="sv-col-tipo d-none">Tipo</th>
                     <th scope="col">Importe</th>
@@ -328,7 +332,6 @@
                                         <a type="button" class="sv-btn sv-btn-info sv-btn-icon" href="{% url 'matriz-facturas-nomodal' pago.oc.id %}?next={{ request.path }}" data-bs-toggle="tooltip" data-bs-placement="top" title="Todas las Facturas validadas">
                                             <i class="fa-solid fa-file-circle-check"></i>
                                         </a>
-                                    
                                     {% elif pago.estado_facturas == "pendientes" %}
                                         <a type="button" class="sv-btn sv-btn-warning sv-btn-icon" href="{% url 'matriz-facturas-nomodal' pago.oc.id %}?next={{ request.path }}" data-bs-toggle="tooltip" data-bs-placement="top" title="Facturas no validadas">
                                             <i class="fa-solid fa-file-circle-exclamation"></i>
@@ -336,7 +339,10 @@
                                     {% endif %}
                                 </li>
                             </ul>
-                        </td>   
+                        </td>
+                        <td class="sv-col-vale-azul d-none text-center">
+                            <span class="sv-cell-subtitle">—</span>
+                        </td>
                         <td class="sv-col-entrada d-none">
                             {% if pago.oc.entrada_completa %}<span class="sv-badge sv-badge-primary">Entregada</span>
                                 {% for entrada in pago.oc.vale_entrada.all %}
@@ -380,6 +386,13 @@
                                 </li>
                             </ul>
                         </td>
+                        <td class="sv-col-vale-azul d-none">
+                            <a class="sv-btn sv-btn-info sv-btn-icon"
+                               href="{% url 'agregar-vale-rosa' pago.gasto.id|unlocalize %}?tipo=gasto&color=azul&next={{ request.get_full_path|urlencode }}"
+                               data-bs-toggle="tooltip" title="Vale azul" aria-label="Vale azul">
+                                <i class="fa-regular fa-file-import"></i>
+                            </a>
+                        </td>
                         <td class="sv-col-entrada d-none"></td>
                     {% endif %}
 
@@ -414,6 +427,9 @@
                                     {% endif %}
                                 </li>
                             </ul>
+                        </td>
+                        <td class="sv-col-vale-azul d-none text-center">
+                            <span class="sv-cell-subtitle">—</span>
                         </td>
                         <td class="sv-col-entrada d-none"></td>
                     {% endif %}
@@ -912,6 +928,7 @@ document.addEventListener('DOMContentLoaded', function () {
         pago: true,
         spei: false,
         control: false,
+        'vale azul': false,
         'fecha-control': false
     };
     const columnStorageKey = 'saviaMatrizPagosColumnas';
