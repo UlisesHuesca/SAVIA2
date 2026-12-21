@@ -146,7 +146,7 @@
                             </span>
 
                             <strong class="sv-summary-value">
-                                ${{ ajuste.monto|floatformat:2|intcomma }}
+                                ${{ importe_devolucion|floatformat:4|intcomma }}
                             </strong>
 
                             <span class="sv-cell-subtitle">
@@ -265,7 +265,7 @@
                             Al confirmar, se generará un abono bancario
                             por
                             <strong>
-                                ${{ ajuste.monto|floatformat:2|intcomma }}
+                                ${{ importe_devolucion|floatformat:4|intcomma }}
                             </strong>
                             asociado a la OC{{ compra.folio|unlocalize }}.
 
@@ -283,8 +283,18 @@
 
                         </a>
 
+                        {% if ajuste.es_regularizacion %}
+                            <input type="hidden" name="importe_confirmado"
+                                   value="{{ importe_devolucion|unlocalize }}">
+                            {% if importe_devolucion < ajuste.monto and importe_devolucion > 0 %}
+                                <span class="text-muted align-self-center">
+                                    Solo se registra el excedente comprobado. Este ajuste admite un abono.
+                                </span>
+                            {% endif %}
+                        {% endif %}
                         <button type="submit"
-                                class="sv-btn sv-btn-success">
+                                class="sv-btn sv-btn-success"
+                                {% if importe_devolucion <= 0 %}disabled{% endif %}>
 
                             <i class="fa-solid fa-check"></i>
                             Validar devolución

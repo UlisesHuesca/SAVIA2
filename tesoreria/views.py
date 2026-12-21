@@ -866,19 +866,24 @@ def notificar_pago_compra(request, compra, pago, productos_criticos):
 
 @perfil_seleccionado_required
 @tipo_usuario_requerido('tesoreria','finanzas')
+@transaction.atomic
 def compras_pagos(request, pk):
     pk_profile = request.session.get('selected_profile_id')
     usuario = Profile.objects.get(id = pk_profile)
-    compra = Compra.objects.get(id=pk)
+    compras = Compra.objects.select_for_update() if request.method == 'POST' else Compra.objects
+    compra = get_object_or_404(compras, id=pk)
 
     cero = Decimal('0.00')
     tolerancia = Decimal('0.20')
     moneda_oc = compra.moneda.nombre
-
-    if compra.pagada:
-        messages.error(request, "Esta orden de compra ya está pagada. No es posible registrar nuevos pagos.")
-        return redirect('compras-autorizadas')  # Ajustar al nombre real de tu URL
-
+    tiene_nc_administrativa = compra.no_conformidad.filter(tipo_nc__nombre__iexact='Administrativa').exists()
+    if tiene_nc_administrativa:
+        distrito = compra.req.orden.distrito_id
+        if usuario.tipo.tesoreria:
+            if not usuario.almacen.filter(distrito_id=distrito).exists():
+                raise Http404
+        elif distrito != usuario.distritos_id:
+            raise Http404
 
     productos = ArticuloComprado.objects.filter(oc=pk)
     productos_criticos = productos.filter(producto__producto__articulos__producto__producto__critico=True)
@@ -946,7 +951,9 @@ def compras_pagos(request, pk):
     )
 
 
-    ajustes_administrativos = (compra.ajustes_proveedor.filter(origen='ADMINISTRATIVO', nc__tipo_nc__nombre__iexact='Administrativa', nc__completo=True).select_related('nc', 'aprobado_por'))
+    ajustes_administrativos = compra.ajustes_proveedor.filter(
+        **AjusteProveedor.FILTROS_REGULARIZACION,
+    ).select_related('nc', 'aprobado_por')
 
     monto_ajustes_administrativos = (compra.monto_ajustes_administrativos)
 
@@ -966,8 +973,6 @@ def compras_pagos(request, pk):
 
     regularizacion_habilitada = (monto_ajustes_administrativos > 0 and remanente_registro > 0)
 
-    tiene_nc_administrativa = (compra.no_conformidad.filter(tipo_nc__nombre__iexact='Administrativa').exists())
-
     tiene_nc_operativa = (compra.no_conformidad.exclude(tipo_nc__nombre__iexact='Administrativa').exists())
 
     puede_registrar_pago = (not tiene_nc_operativa and (not tiene_nc_administrativa or regularizacion_habilitada)
@@ -983,8 +988,7 @@ def compras_pagos(request, pk):
     creditos = AjusteProveedor.objects.filter(tipo='SALDO_FAVOR', esta_aprobado=True, oc__proveedor=compra.proveedor, oc__moneda=compra.moneda,
                                               oc__req__orden__distrito=compra.req.orden.distrito
     ).exclude(oc=compra
-    ).exclude(origen='ADMINISTRATIVO'
-    ).select_related('oc','nc'
+    ).select_related('oc','oc__moneda','nc'
     ).order_by('id')
 
     creditos_disponibles = [
@@ -1030,6 +1034,8 @@ def compras_pagos(request, pk):
 
                 return redirect(redirect_url)
             form = PagoForm(request.POST, request.FILES or None, instance = pago)
+            if tiene_nc_administrativa:
+                form.fields['cuenta'].queryset = cuentas
             if form.is_valid():
                 pago = form.save(commit = False)
                 pago.pagado_date =  timezone.now()
@@ -1174,13 +1180,17 @@ def compras_pagos(request, pk):
 
 @perfil_seleccionado_required
 @tipo_usuario_requerido('tesoreria','finanzas')
+@transaction.atomic
 def edit_pago(request, pk):
     pk_profile = request.session.get('selected_profile_id')
     usuario = Profile.objects.get(id = pk_profile)
     pago = Pago.objects.get(id=pk)
     print('pago_id',pk)
      
-    compra = Compra.objects.get(id = pago.oc.id)
+    compras = Compra.objects.select_for_update() if request.method == 'POST' else Compra.objects
+    compra = compras.get(id=pago.oc_id)
+    if request.method == 'POST':
+        pago = get_object_or_404(Pago.objects.select_for_update(), id=pk, oc=compra)
     productos = ArticuloComprado.objects.filter(oc=compra.id)
     pagos = Pago.objects.filter(oc=compra.id, hecho=True) #.aggregate(Sum('monto'))
     sub = Subproyecto.objects.get(id=compra.req.orden.subproyecto.id)
@@ -7899,8 +7909,10 @@ def marcar_spei_devuelto(request, pk):
 
 
     with transaction.atomic():
-
-        pago = get_object_or_404(Pago.objects.select_for_update(),id=pk,eliminado=False)
+        candidato = get_object_or_404(Pago.objects.only('oc_id'), id=pk, eliminado=False)
+        if candidato.oc_id:
+            get_object_or_404(Compra.objects.select_for_update(), id=candidato.oc_id)
+        pago = get_object_or_404(Pago.objects.select_for_update(), id=pk, eliminado=False)
         if not pago.hecho:
             messages.warning(request,'El movimiento todavía no se encuentra realizado.')
             return redirect('matriz-pagos')
@@ -8242,7 +8254,7 @@ def autorizar_regularizacion(request, pk):
     almacenes_distritos = usuario.almacen.values_list('distrito_id', flat=True)
 
     regularizaciones = AjusteProveedor.objects.filter(
-        origen='ADMINISTRATIVO',
+        origen__in=AjusteProveedor.ORIGENES_REGULARIZACION,
         nc__tipo_nc__nombre__iexact='Administrativa',
         nc__completo=True,
         oc__req__orden__distrito__in=almacenes_distritos
@@ -8308,19 +8320,26 @@ def validar_devolucion_proveedor(request, pk):
     pk_usuario = request.session.get('selected_profile_id')
     usuario = get_object_or_404(Profile, id=pk_usuario)
 
-    #if not usuario.tipo.tesoreria or usuario.tipo.proveedor_externo:
-    #    raise PermissionDenied
-
-    # Utilizar aquí la misma definición de
-    # almacenes_distritos que tenemos en la matriz.
     almacenes_distritos = set(usuario.almacen.values_list('distrito__id', flat=True))
-    ajuste = get_object_or_404(AjusteProveedor.objects.select_for_update(), id=pk, tipo='DEVOLUCION', oc__req__orden__distrito__in=almacenes_distritos)
+    ajustes = AjusteProveedor.objects.filter(
+        tipo='DEVOLUCION', oc__req__orden__distrito__in=almacenes_distritos,
+    )
+    candidato = get_object_or_404(ajustes, id=pk)
+    oc = get_object_or_404(Compra.objects.select_for_update(), id=candidato.oc_id)
+    ajuste = get_object_or_404(AjusteProveedor.objects.select_for_update(), id=pk, oc=oc, tipo='DEVOLUCION')
 
-    oc = ajuste.oc
-
-    if ajuste.esta_aprobado is not None:
+    if ajuste.es_regularizacion:
+        if ajuste.pago_id or ajuste.esta_aprobado is False:
+            messages.info(request, 'Este ajuste ya fue atendido.')
+            return redirect('matriz-ajustes-proveedor')
+        if not usuario.tipo.tesoreria or ajuste.esta_aprobado is not True:
+            messages.warning(request, 'La devolucion administrativa requiere autorizacion de Superintendencia y validacion por Tesoreria.')
+            return redirect('matriz-ajustes-proveedor')
+    elif ajuste.esta_aprobado is not None:
         messages.info(request, 'Este ajuste ya fue atendido.')
         return redirect('matriz-ajustes-proveedor')
+
+    importe_devolucion = ajuste.monto_recuperable
 
     tipo = Tipo_Pago.objects.get(nombre='ABONO')
 
@@ -8329,7 +8348,10 @@ def validar_devolucion_proveedor(request, pk):
 
     cuentas = Cuenta.objects.filter(distrito__in=almacenes_distritos, status=True)
 
-    if oc.moneda.nombre == 'PESOS':
+    if ajuste.es_regularizacion:
+        cuentas = cuentas.filter(moneda=oc.moneda)
+
+    elif oc.moneda.nombre == 'PESOS':
 
         cuentas = cuentas.filter(moneda__nombre='PESOS')
 
@@ -8362,13 +8384,24 @@ def validar_devolucion_proveedor(request, pk):
         form.fields['cuenta'].queryset = cuentas
 
         if form.is_valid():
+            if ajuste.es_regularizacion:
+                if importe_devolucion <= 0:
+                    messages.warning(request, 'No hay excedente bancario disponible para devolver.')
+                    return redirect('matriz-ajustes-proveedor')
+                try:
+                    confirmado = Decimal(request.POST.get('importe_confirmado', '0'))
+                except InvalidOperation:
+                    confirmado = Decimal('0')
+                if not confirmado.is_finite() or confirmado != importe_devolucion:
+                    messages.warning(request, 'El importe disponible cambio. Revisa el importe antes de confirmar.')
+                    return redirect('validar-devolucion-proveedor', pk=pk)
 
             pago = form.save(commit=False)
 
             pago.tesorero = usuario
             pago.oc = oc
             pago.tipo = tipo
-            pago.monto = ajuste.monto
+            pago.monto = importe_devolucion
             pago.distrito = oc.req.orden.distrito
             pago.empresa_beneficiario = oc.proveedor.nombre.razon_social
             pago.pagado_date = date.today()
@@ -8390,11 +8423,14 @@ def validar_devolucion_proveedor(request, pk):
             # Actualizar el ajuste
 
             ajuste.pago = pago
-            ajuste.esta_aprobado = True
-            ajuste.aprobado_por = usuario
-            ajuste.aprobado_en = timezone.now()
-
-            ajuste.save(update_fields=['pago', 'esta_aprobado', 'aprobado_por', 'aprobado_en',])
+            if ajuste.es_regularizacion:
+                # Conservar el autorizador de la regularizacion; el abono guarda su tesorero.
+                ajuste.save(update_fields=['pago'])
+            else:
+                ajuste.esta_aprobado = True
+                ajuste.aprobado_por = usuario
+                ajuste.aprobado_en = timezone.now()
+                ajuste.save(update_fields=['pago', 'esta_aprobado', 'aprobado_por', 'aprobado_en'])
 
             messages.success(request, f'Devolución AJ-{ajuste.id} aprobada y abono registrado correctamente.')
 
@@ -8403,6 +8439,7 @@ def validar_devolucion_proveedor(request, pk):
     context = {
         'usuario': usuario,
         'ajuste': ajuste,
+        'importe_devolucion': importe_devolucion,
         'compra': oc,
         'form': form,
         'cuentas_para_select2': cuentas_para_select2,
@@ -8426,6 +8463,10 @@ def validar_saldo_favor_proveedor(request, pk):
     ajuste = get_object_or_404(AjusteProveedor.objects.select_for_update(), id=pk, tipo='SALDO_FAVOR', oc__req__orden__distrito__in=almacenes_distritos)
 
     compra = ajuste.oc
+
+    if ajuste.es_regularizacion:
+        messages.info(request, 'El ajuste administrativo se autoriza en Regularizacion de pagos.')
+        return redirect('matriz-ajustes-proveedor')
 
     if ajuste.esta_aprobado is not None:
 
@@ -8475,17 +8516,29 @@ def aplicar_credito(request, pk, credito_id):
     # Utilizar aquí la definición de almacenes_distritos
     # que tenemos en nuestra matriz de Tesorería.
 
-    compra = get_object_or_404(Compra.objects.select_for_update(), id=pk, req__orden__distrito__in=almacenes_distritos)
-
-    credito = get_object_or_404(
-        AjusteProveedor.objects.select_for_update(),
-        id=credito_id,
-        tipo='SALDO_FAVOR',
-        esta_aprobado=True,
-        oc__proveedor=compra.proveedor,
-        oc__moneda=compra.moneda,
-        oc__req__orden__distrito=compra.req.orden.distrito
+    compras = Compra.objects.filter(req__orden__distrito__in=almacenes_distritos)
+    destino = get_object_or_404(compras, id=pk)
+    creditos = AjusteProveedor.objects.filter(
+        tipo='SALDO_FAVOR', esta_aprobado=True,
+        oc__proveedor_id=destino.proveedor_id,
+        oc__moneda_id=destino.moneda_id,
+        oc__req__orden__distrito__in=almacenes_distritos,
     )
+    candidato = get_object_or_404(creditos, id=credito_id)
+    # Orden de bloqueo estable para aplicaciones cruzadas entre dos OCs.
+    bloqueadas = {}
+    for compra_id in sorted({pk, candidato.oc_id}):
+        get_object_or_404(Compra.objects.select_for_update(), id=compra_id)
+        bloqueadas[compra_id] = get_object_or_404(compras, id=compra_id)
+    compra = bloqueadas[pk]
+    origen = bloqueadas[candidato.oc_id]
+    credito = get_object_or_404(
+        AjusteProveedor.objects.select_for_update(), id=credito_id, oc=origen,
+        tipo='SALDO_FAVOR', esta_aprobado=True,
+    )
+    if origen.proveedor_id != compra.proveedor_id or origen.moneda_id != compra.moneda_id:
+        messages.warning(request, 'El credito ya no corresponde al proveedor o moneda de la OC.')
+        return redirect('compras-pagos', pk=compra.id)
 
     # =========================================
     # OBTENER MONTO A APLICAR

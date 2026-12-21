@@ -1,0 +1,60 @@
+diff --git a/api/views.py b/api/views.py
+--- a/api/views.py
++++ b/api/views.py
+@@ -1472,9 +1472,26 @@
+ @authentication_classes([TokenAuthentication])
+ @permission_classes([IsAuthenticated])
+ def reporte_solicitudes_api(request):
+-    last_id = int(request.query_params.get("last_id", 0))
+-    limit = int(request.query_params.get("limit", 2000))
++    from datetime import date
++
++    try:
++        last_id = int(request.query_params.get("last_id", 0))
++        limit = int(request.query_params.get("limit", 2000))
++    except (ValueError, TypeError):
++        return Response({"error": "last_id y limit deben ser enteros."}, status=400)
++    if limit < 1:
++        return Response({"error": "limit debe ser positivo."}, status=400)
+     fecha_inicio = request.query_params.get("fecha_inicio")
++    fecha_fin = request.query_params.get("fecha_fin")
++    if fecha_fin is not None:
++        try:
++            fin = date.fromisoformat(fecha_fin)
++            if fin.isoformat() != fecha_fin:
++                raise ValueError
++            if fecha_inicio and date.fromisoformat(fecha_inicio) > fin:
++                return Response({"error": "Rango de fechas invertido."}, status=400)
++        except (ValueError, TypeError):
++            return Response({"error": "Utilice fechas válidas AAAA-MM-DD."}, status=400)
+     folio = request.query_params.get("folio")
+     salidas_qs = (
+         Salidas.objects
+@@ -1509,6 +1526,9 @@
+             vale_salida__created_at__gte=fecha_inicio
+         )
+ 
++    if fecha_fin is not None:
++        salidas_qs = salidas_qs.filter(vale_salida__created_at__lte=fin)
++
+     if folio:
+         try:
+             salidas_qs = salidas_qs.filter(
+@@ -1524,7 +1544,9 @@
+         id__gt=last_id
+     ).order_by("id")
+ 
+-    salidas = salidas_qs[:limit]
++    # La fila adicional solo comprueba continuidad. El cursor sigue en la última enviada.
++    pagina = list(salidas_qs[:limit + 1])
++    salidas = pagina[:limit]
+     data = []
+ 
+     for salida in salidas:
+@@ -1679,5 +1701,5 @@
+     return Response({
+         "results": data,
+         "last_id": data[-1]["salida_id"] if data else None,
+-        "has_more": len(data) == limit,
++        "has_more": len(pagina) > limit,
+     })

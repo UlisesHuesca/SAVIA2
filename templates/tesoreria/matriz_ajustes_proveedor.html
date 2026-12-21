@@ -461,6 +461,8 @@
                                         Agotado
                                     </span>
 
+                                {% elif estado_credito == 'SIN_EXCEDENTE' %}
+                                    <span class="sv-cell-subtitle">Sin excedente disponible</span>
                                 {% elif estado_credito == 'NO_AUTORIZADO' %}
 
                                     <span class="sv-cell-subtitle">
@@ -565,7 +567,7 @@
 
                             {% if ajuste.esta_aprobado == None %}
 
-                                {% if usuario.tipo.tesoreria %}
+                                {% if usuario.tipo.tesoreria and not ajuste.es_regularizacion %}
 
                                     <div class="sv-actions">
 
@@ -611,6 +613,12 @@
                                         Abono #{{ ajuste.pago.id|unlocalize }}
                                     </span>
 
+                                {% elif ajuste.es_regularizacion and ajuste.tipo == 'DEVOLUCION' and usuario.tipo.tesoreria %}
+                                    <a href="{% url 'validar-devolucion-proveedor' ajuste.id %}"
+                                       class="sv-btn sv-btn-success sv-btn-icon"
+                                       title="Validar devolucion administrativa">
+                                        <i class="fa-solid fa-check"></i>
+                                    </a>
                                 {% else %}
 
                                     <span class="sv-badge sv-badge-success">

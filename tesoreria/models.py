@@ -15,6 +15,7 @@ from viaticos.models import Solicitud_Viatico
 from simple_history.models import HistoricalRecords
 
 import xml.etree.ElementTree as ET
+from .liquidacion import distribuir_excedente, importe_bancario_en_moneda_oc
 from .utils import encontrar_variables, extraer_texto_pdf_prop, extraer_texto_de_pdf
 import os
 from decimal import Decimal, InvalidOperation
@@ -629,6 +630,12 @@ class AjusteProveedor(models.Model):
         'PAGO_DUPLICADO',
     )
 
+    FILTROS_REGULARIZACION = {
+        'origen__in': ORIGENES_REGULARIZACION,
+        'nc__tipo_nc__nombre__iexact': 'Administrativa',
+        'nc__completo': True,
+    }
+
     ORIGEN_CHOICES = [
         ('NO_CONFORMIDAD', 'No Conformidad'),
         ('ADMINISTRATIVO', 'Ajuste administrativo'),
@@ -692,9 +699,58 @@ class AjusteProveedor(models.Model):
 
 
     @property
+    def es_regularizacion(self):
+        return self.origen in self.ORIGENES_REGULARIZACION
+
+    @classmethod
+    def saldos_recuperables(cls, oc):
+        cero = Decimal('0.00')
+        # El monto almacenado en Compra no prueba un cargo bancario.
+        if not oc.moneda_id:
+            return {}
+        moneda = oc.moneda.nombre
+        pagos = abonos = cero
+        movimientos = oc.pagos.filter(
+            hecho=True, eliminado=False, spei_devuelto=False, monto__gt=0,
+        ).select_related('cuenta__moneda', 'tipo')
+        for pago in movimientos:
+            importe = importe_bancario_en_moneda_oc(
+                pago.monto, pago.cuenta.moneda.nombre if pago.cuenta and pago.cuenta.moneda else None,
+                moneda, pago.tipo_de_cambio,
+            )
+            if pago.tipo and pago.tipo.nombre == 'ABONO':
+                # Si no se puede valorar una recuperacion anterior, no liberar otra.
+                if importe is None:
+                    return {}
+                abonos += importe
+            elif importe is not None:
+                pagos += importe
+
+        costo = oc.costo_plus_adicionales
+        if pagos <= cero or not oc.complete or costo is None or costo <= cero:
+            return {}
+        aplicados = dict(AplicacionCredito.objects.filter(
+            ajuste__oc=oc, cancelado=False,
+        ).order_by().values('ajuste_id').annotate(total=Sum('monto')).values_list('ajuste_id', 'total'))
+        candidatos = cls.objects.filter(
+            oc=oc, esta_aprobado=True, pago__isnull=True,
+            tipo__in=('SALDO_FAVOR', 'DEVOLUCION'),
+            **cls.FILTROS_REGULARIZACION,
+        ).order_by('pk').values_list('pk', 'monto')
+        return distribuir_excedente(costo, pagos, oc.monto_creditos_aplicados, abonos, aplicados, candidatos)
+
+    @property
+    def monto_recuperable(self):
+        if self.es_regularizacion:
+            return self.saldos_recuperables(self.oc).get(self.pk, Decimal('0.00'))
+        return self.monto
+
+    @property
     def saldo_disponible(self):
 
         if self.tipo == 'SALDO_FAVOR' and self.esta_aprobado:
+            if self.es_regularizacion:
+                return self.monto_recuperable
 
             return self.monto - self.monto_aplicado
 
@@ -710,6 +766,8 @@ class AjusteProveedor(models.Model):
             return 'NO_AUTORIZADO'
 
         if self.saldo_disponible <= 0:
+            if self.es_regularizacion and self.monto_aplicado < self.monto:
+                return 'SIN_EXCEDENTE'
             return 'AGOTADO'
 
         if self.monto_aplicado > 0:
