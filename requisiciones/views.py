@@ -1789,7 +1789,7 @@ def reporte_entradas_servicios(request):
 def reporte_salidas(request):
     pk_perfil = request.session.get('selected_profile_id')
     usuario = Profile.objects.get(id = pk_perfil)
-    if usuario.tipo.nombre == "Control":
+    if usuario.tipo.nombre == "Control" or usuario.tipo.nombre == "Admin":
         almacenes_distritos = set(usuario.almacen.values_list('distrito__id', flat=True))
         salidas = Salidas.objects.filter(vale_salida__solicitud__distrito__id__in = almacenes_distritos, vale_salida__complete = True).order_by('-vale_salida__folio')
     else:
