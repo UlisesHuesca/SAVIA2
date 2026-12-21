@@ -1,0 +1,256 @@
+diff --git a/api/serializers.py b/api/serializers.py
+--- a/api/serializers.py
++++ b/api/serializers.py
+@@ -403,6 +403,42 @@
+         return str(obj.distrito) if obj.distrito else None
+ 
+ 
++class FiltrosResumenSalidas(serializers.Serializer):
++    fecha_inicio = serializers.DateField(input_formats=['%Y-%m-%d'])
++    fecha_fin = serializers.DateField(input_formats=['%Y-%m-%d'])
++    folio = serializers.IntegerField(min_value=1, max_value=2147483647, required=False)
++
++    def validate(self, attrs):
++        from datetime import datetime
++        from zoneinfo import ZoneInfo
++
++        hoy = datetime.now(ZoneInfo('America/Mexico_City')).date()
++        dia = attrs['fecha_inicio']
++        if dia != attrs['fecha_fin'] or dia >= hoy:
++            raise serializers.ValidationError('Se requiere un único día cerrado.')
++        for campo in attrs:
++            if self.initial_data[campo] != str(attrs[campo]):
++                raise serializers.ValidationError('Formato no válido.')
++        return attrs
++
++
++class GrupoResumenSalidas(serializers.Serializer):
++    grupo = serializers.CharField()
++    lineas = serializers.IntegerField()
++
++
++class ResumenSalidasSerializer(serializers.Serializer):
++    desde = serializers.CharField()
++    hasta = serializers.CharField()
++    unidad = serializers.CharField()
++    cobertura = serializers.CharField()
++    total_lineas = serializers.IntegerField()
++    nombres_material_distintos = serializers.IntegerField()
++    sin_material = serializers.IntegerField()
++    sin_distrito = serializers.IntegerField()
++    distritos_anonimos = GrupoResumenSalidas(many=True)
++
++
+ class ReporteSolicitudesSerializer(serializers.Serializer):
+     salida_id = serializers.IntegerField()
+     folio_salida = serializers.IntegerField(allow_null=True)
+diff --git a/api/views.py b/api/views.py
+--- a/api/views.py
++++ b/api/views.py
+@@ -1,3 +1,4 @@
++from django.views.decorators.cache import never_cache
+ from django.shortcuts import render,  redirect, get_object_or_404
+ from django.http import FileResponse, JsonResponse, HttpResponse
+ from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
+@@ -1468,6 +1469,69 @@
+         'pagos': serializer.data,
+     })
+ 
++def _resumen_salidas(salidas, fecha_inicio, fecha_fin, folio=None):
++    from collections import Counter
++
++    base = (salidas.order_by()
++            .exclude(vale_salida__solicitud__distrito__nombre__in=[
++                'BRASIL', 'ALTAMIRA ALTERNATIVO', 'VH SECTOR 6', 'Yerod'])
++            .exclude(vale_salida__folio__isnull=True)
++            .filter(vale_salida__created_at__gte=fecha_inicio,
++                    vale_salida__created_at__lte=fecha_fin))
++    if folio is not None:
++        base = base.filter(vale_salida__solicitud__folio=folio)
++    # Solo relaciones hacia un padre. No incorporar colecciones inversas.
++    grupos = (base.values(
++        # Separar entidades aunque la intercalación ignore mayúsculas.
++        zona_pk=F('vale_salida__solicitud__distrito_id'),
++        material_pk=F('producto__articulos__producto__producto_id'),
++        zona=F('vale_salida__solicitud__distrito__nombre'),
++        material=F('producto__articulos__producto__producto__nombre'))
++        .annotate(n=Count('pk')))
++    distritos, materiales = Counter(), set()
++    total = sin_material = 0
++    for grupo in grupos.iterator(chunk_size=256):
++        n = grupo['n']
++        total += n
++        distritos[(grupo['zona'] or '').strip()] += n
++        nombre = (grupo['material'] or '').strip()
++        if nombre:
++            materiales.add(nombre)
++        else:
++            sin_material += n
++    sin_distrito = distritos.pop('', 0)
++    return dict(desde=fecha_inicio.isoformat(), hasta=fecha_fin.isoformat(),
++                unidad='líneas de salida por producto', cobertura='completa',
++                total_lineas=total, nombres_material_distintos=len(materiales),
++                sin_material=sin_material, sin_distrito=sin_distrito,
++                distritos_anonimos=[
++                    dict(grupo=f'Distrito {i}', lineas=n)
++                    for i, n in enumerate(sorted(distritos.values(), reverse=True), 1)])
++
++
++@never_cache
++@api_view(["GET"])
++@authentication_classes([TokenAuthentication])
++@permission_classes([IsAuthenticated])
++def resumen_salidas_api(request):
++    from django.db import DatabaseError
++    from .serializers import FiltrosResumenSalidas, ResumenSalidasSerializer
++
++    if not request.user.has_perm('requisiciones.view_salidas'):
++        return Response({'error': 'Acceso denegado.'}, status=403)
++    params = request.query_params
++    filtros = FiltrosResumenSalidas(data=params.dict())
++    if (any(k not in filtros.fields or len(params.getlist(k)) != 1 for k in params)
++            or not filtros.is_valid()):
++        return Response({'error': 'Indique un único día cerrado y un folio opcional válido.'},
++                        status=400)
++    try:
++        datos = _resumen_salidas(Salidas.objects.all(), **filtros.validated_data)
++    except (DatabaseError, TimeoutError):
++        return Response({'error': 'Resumen no disponible.'}, status=503)
++    return Response(ResumenSalidasSerializer(datos).data)
++
++
+ @api_view(["GET"])
+ @authentication_classes([TokenAuthentication])
+ @permission_classes([IsAuthenticated])
+diff --git a/api/urls.py b/api/urls.py
+--- a/api/urls.py
++++ b/api/urls.py
+@@ -31,5 +31,6 @@
+     path('oc-pdf/<int:pk>/', views.descargar_pdf_oc, name='api-oc-pdf'),
+     path('chatbot/', views.chatbot_view, name='chatbot'),
+     path('control-bancos/<int:pk>/', views.control_bancos_api, name='control_bancos_api'),
++    path("reporte-solicitudes/resumen/", views.resumen_salidas_api, name="resumen_salidas_api"),
+     path("reporte-solicitudes/", views.reporte_solicitudes_api, name="reporte_solicitudes_api"),
+     ]
+\ No newline at end of file
+diff --git a/api/test_resumen_salidas.py b/api/test_resumen_salidas.py
+new file mode 100644
+--- /dev/null
++++ b/api/test_resumen_salidas.py
+@@ -0,0 +1,116 @@
++from types import SimpleNamespace
++from unittest.mock import Mock, patch
++
++from django.contrib.auth import get_user_model
++from django.contrib.auth.models import Permission
++from django.contrib.contenttypes.models import ContentType
++from django.db import DatabaseError
++from django.test import TestCase, override_settings
++from django.urls import resolve
++from rest_framework.test import APIClient
++from rest_framework.authtoken.models import Token
++
++from dashboard.models import (ArticulosOrdenados, ArticulosparaSurtir,
++                              Inventario, Order, Product)
++from requisiciones.models import Salidas, ValeSalidas
++from user.models import Distrito
++from . import views
++
++
++@override_settings(ROOT_URLCONF='api.urls')
++class ResumenSalidasTests(TestCase):
++    url = '/reporte-solicitudes/resumen/'
++    dia = '2024-02-29'
++    params = dict(fecha_inicio=dia, fecha_fin=dia)
++
++    def setUp(self):
++        self.client = APIClient()
++        self.user = SimpleNamespace(is_authenticated=True, has_perm=Mock(return_value=True))
++        self.client.force_authenticate(self.user)
++
++    def test_seguridad(self):
++        self.assertIs(resolve('/reporte-solicitudes/').func, views.reporte_solicitudes_api)
++        self.assertEqual(APIClient().get(self.url, self.params).status_code, 401)
++        for method in ('post', 'put', 'patch', 'delete'):
++            self.assertEqual(getattr(self.client, method)(self.url).status_code, 405)
++        self.user.has_perm.return_value = False
++        self.assertEqual(self.client.get(self.url, self.params).status_code, 403)
++        self.user.has_perm.assert_called_with('requisiciones.view_salidas')
++
++    def test_token_lector(self):
++        usuarios = get_user_model().objects
++        usuarios.bulk_create([usuarios.model(username='lector_resumen_prueba')])
++        lector = usuarios.get(username='lector_resumen_prueba')
++        token = Token.objects.create(user=lector)
++        cliente = APIClient()
++        cliente.credentials(HTTP_AUTHORIZATION='Token ' + token.key)
++        self.assertEqual(cliente.get(self.url, self.params).status_code, 403)
++        permiso, _ = Permission.objects.get_or_create(
++            content_type=ContentType.objects.get_for_model(Salidas),
++            codename='view_salidas', defaults={'name': 'Ver salidas'})
++        lector.user_permissions.add(permiso)
++        self.assertEqual(cliente.get(self.url, self.params).status_code, 200)
++        self.assertEqual(cliente.post(self.url, {}).status_code, 405)
++
++    def test_filtros(self):
++        for params in [{}, {'fecha_inicio': self.dia}, dict(self.params, limit=5),
++                       dict(self.params, last_id=1), dict(self.params, folio=''),
++                       dict(self.params, folio='-1'), dict(self.params, folio='1.0'),
++                       dict(self.params, fecha_fin='2024-03-01'),
++                       dict(self.params, fecha_inicio='2024-02-31'),
++                       dict(fecha_inicio='2099-01-01', fecha_fin='2099-01-01'),
++                       dict(self.params, folio=['1', '2'])]:
++            with self.subTest(params=params), self.assertNumQueries(0):
++                self.assertEqual(self.client.get(self.url, params).status_code, 400)
++
++    def test_fallo(self):
++        with patch.object(views, '_resumen_salidas', side_effect=DatabaseError('PRIVADO')):
++            r = self.client.get(self.url, self.params)
++        self.assertEqual(r.status_code, 503)
++        self.assertNotIn('PRIVADO', str(r.data))
++        self.assertNotIn('total_lineas', r.data)
++
++    def test_vacio(self):
++        with self.assertNumQueries(1):
++            r = self.client.get(self.url, self.params)
++        self.assertEqual(r.status_code, 200)
++        self.assertIn('no-store', r['Cache-Control'])
++        self.assertEqual(r.data['total_lineas'], 0)
++        self.assertEqual(r.data['distritos_anonimos'], [])
++
++    def test_conteos(self):
++        # Evitar señales de negocio y métodos save del proyecto.
++        def fila(modelo, **kwargs):
++            obj = modelo(**kwargs)
++            modelo.objects.bulk_create([obj])
++            return obj if obj.pk is not None else modelo.objects.latest('pk')
++
++        def vale(zona, dia=self.dia, folio=123, numero=1):
++            distrito = fila(Distrito, nombre=zona) if zona else None
++            orden = fila(Order, distrito=distrito, folio=folio)
++            return fila(ValeSalidas, solicitud=orden, created_at=dia, folio=numero)
++
++        def material(nombre):
++            inv = fila(Inventario, producto=fila(Product, nombre=nombre))
++            return fila(ArticulosparaSurtir, articulos=fila(ArticulosOrdenados, producto=inv))
++
++        a, b = vale('PRIVADO A'), vale('PRIVADO B')
++        p = material('PRIVADO X')
++        lineas = [Salidas(vale_salida=a, producto=p) for _ in range(1000)]
++        for v, prod in [(b, material(' PRIVADO X ')), (b, material('PRIVADO x')),
++                        (vale(None, folio=124), None), (vale('BRASIL'), p),
++                        (vale('A', numero=None), p), (vale('A', '2024-02-28'), p),
++                        (vale('A', '2024-03-01'), p), (None, p)]:
++            lineas.append(Salidas(vale_salida=v, producto=prod))
++        Salidas.objects.bulk_create(lineas)
++        with self.assertNumQueries(1):
++            r = self.client.get(self.url, self.params)
++        self.assertEqual(r.status_code, 200)
++        self.assertEqual(r.json(), dict(
++            desde=self.dia, hasta=self.dia, cobertura='completa',
++            unidad='líneas de salida por producto', total_lineas=1003,
++            nombres_material_distintos=2, sin_material=1, sin_distrito=1,
++            distritos_anonimos=[dict(grupo='Distrito 1', lineas=1000),
++                                dict(grupo='Distrito 2', lineas=2)]))
++        self.assertEqual(self.client.get(self.url, dict(self.params, folio=123))
++                         .data['total_lineas'], 1002)

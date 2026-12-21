@@ -1,3 +1,4 @@
+from django.views.decorators.cache import never_cache
 from django.shortcuts import render,  redirect, get_object_or_404
 from django.http import FileResponse, JsonResponse, HttpResponse
 from django.core.paginator import Paginator, EmptyPage, PageNotAnInteger
@@ -1467,6 +1468,69 @@ def control_bancos_api(request, pk):
         },
         'pagos': serializer.data,
     })
+
+def _resumen_salidas(salidas, fecha_inicio, fecha_fin, folio=None):
+    from collections import Counter
+
+    base = (salidas.order_by()
+            .exclude(vale_salida__solicitud__distrito__nombre__in=[
+                'BRASIL', 'ALTAMIRA ALTERNATIVO', 'VH SECTOR 6', 'Yerod'])
+            .exclude(vale_salida__folio__isnull=True)
+            .filter(vale_salida__created_at__gte=fecha_inicio,
+                    vale_salida__created_at__lte=fecha_fin))
+    if folio is not None:
+        base = base.filter(vale_salida__solicitud__folio=folio)
+    # Solo relaciones hacia un padre. No incorporar colecciones inversas.
+    grupos = (base.values(
+        # Separar entidades aunque la intercalación ignore mayúsculas.
+        zona_pk=F('vale_salida__solicitud__distrito_id'),
+        material_pk=F('producto__articulos__producto__producto_id'),
+        zona=F('vale_salida__solicitud__distrito__nombre'),
+        material=F('producto__articulos__producto__producto__nombre'))
+        .annotate(n=Count('pk')))
+    distritos, materiales = Counter(), set()
+    total = sin_material = 0
+    for grupo in grupos.iterator(chunk_size=256):
+        n = grupo['n']
+        total += n
+        distritos[(grupo['zona'] or '').strip()] += n
+        nombre = (grupo['material'] or '').strip()
+        if nombre:
+            materiales.add(nombre)
+        else:
+            sin_material += n
+    sin_distrito = distritos.pop('', 0)
+    return dict(desde=fecha_inicio.isoformat(), hasta=fecha_fin.isoformat(),
+                unidad='líneas de salida por producto', cobertura='completa',
+                total_lineas=total, nombres_material_distintos=len(materiales),
+                sin_material=sin_material, sin_distrito=sin_distrito,
+                distritos_anonimos=[
+                    dict(grupo=f'Distrito {i}', lineas=n)
+                    for i, n in enumerate(sorted(distritos.values(), reverse=True), 1)])
+
+
+@never_cache
+@api_view(["GET"])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def resumen_salidas_api(request):
+    from django.db import DatabaseError
+    from .serializers import FiltrosResumenSalidas, ResumenSalidasSerializer
+
+    if not request.user.has_perm('requisiciones.view_salidas'):
+        return Response({'error': 'Acceso denegado.'}, status=403)
+    params = request.query_params
+    filtros = FiltrosResumenSalidas(data=params.dict())
+    if (any(k not in filtros.fields or len(params.getlist(k)) != 1 for k in params)
+            or not filtros.is_valid()):
+        return Response({'error': 'Indique un único día cerrado y un folio opcional válido.'},
+                        status=400)
+    try:
+        datos = _resumen_salidas(Salidas.objects.all(), **filtros.validated_data)
+    except (DatabaseError, TimeoutError):
+        return Response({'error': 'Resumen no disponible.'}, status=503)
+    return Response(ResumenSalidasSerializer(datos).data)
+
 
 @api_view(["GET"])
 @authentication_classes([TokenAuthentication])
