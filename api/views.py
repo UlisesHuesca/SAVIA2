@@ -1523,7 +1523,7 @@ def resumen_salidas_api(request):
     filtros = FiltrosResumenSalidas(data=params.dict())
     if (any(k not in filtros.fields or len(params.getlist(k)) != 1 for k in params)
             or not filtros.is_valid()):
-        return Response({'error': 'Indique un único día cerrado y un folio opcional válido.'},
+        return Response({'error': 'Indique de 1 a 31 días cerrados y un folio opcional válido.'},
                         status=400)
     try:
         datos = _resumen_salidas(Salidas.objects.all(), **filtros.validated_data)

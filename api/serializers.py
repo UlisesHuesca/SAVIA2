@@ -413,9 +413,10 @@ class FiltrosResumenSalidas(serializers.Serializer):
         from zoneinfo import ZoneInfo
 
         hoy = datetime.now(ZoneInfo('America/Mexico_City')).date()
-        dia = attrs['fecha_inicio']
-        if dia != attrs['fecha_fin'] or dia >= hoy:
-            raise serializers.ValidationError('Se requiere un único día cerrado.')
+        inicio, fin = attrs['fecha_inicio'], attrs['fecha_fin']
+        dias = (fin - inicio).days + 1
+        if not 1 <= dias <= 31 or fin >= hoy:
+            raise serializers.ValidationError('Se requieren de 1 a 31 días cerrados.')
         for campo in attrs:
             if self.initial_data[campo] != str(attrs[campo]):
                 raise serializers.ValidationError('Formato no válido.')

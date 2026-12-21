@@ -1,0 +1,98 @@
+diff --git a/api/serializers.py b/api/serializers.py
+--- a/api/serializers.py
++++ b/api/serializers.py
+@@ -413,9 +413,10 @@
+         from zoneinfo import ZoneInfo
+ 
+         hoy = datetime.now(ZoneInfo('America/Mexico_City')).date()
+-        dia = attrs['fecha_inicio']
+-        if dia != attrs['fecha_fin'] or dia >= hoy:
+-            raise serializers.ValidationError('Se requiere un único día cerrado.')
++        inicio, fin = attrs['fecha_inicio'], attrs['fecha_fin']
++        dias = (fin - inicio).days + 1
++        if not 1 <= dias <= 31 or fin >= hoy:
++            raise serializers.ValidationError('Se requieren de 1 a 31 días cerrados.')
+         for campo in attrs:
+             if self.initial_data[campo] != str(attrs[campo]):
+                 raise serializers.ValidationError('Formato no válido.')
+diff --git a/api/views.py b/api/views.py
+--- a/api/views.py
++++ b/api/views.py
+@@ -1523,7 +1523,7 @@
+     filtros = FiltrosResumenSalidas(data=params.dict())
+     if (any(k not in filtros.fields or len(params.getlist(k)) != 1 for k in params)
+             or not filtros.is_valid()):
+-        return Response({'error': 'Indique un único día cerrado y un folio opcional válido.'},
++        return Response({'error': 'Indique de 1 a 31 días cerrados y un folio opcional válido.'},
+                         status=400)
+     try:
+         datos = _resumen_salidas(Salidas.objects.all(), **filtros.validated_data)
+diff --git a/api/test_resumen_salidas.py b/api/test_resumen_salidas.py
+--- a/api/test_resumen_salidas.py
++++ b/api/test_resumen_salidas.py
+@@ -52,11 +52,41 @@
+         self.assertEqual(cliente.get(self.url, self.params).status_code, 200)
+         self.assertEqual(cliente.post(self.url, {}).status_code, 405)
+ 
++    def test_rangos_validos(self):
++        for inicio, fin in [('2024-02-29', '2024-03-01'),
++                            ('2023-12-15', '2024-01-14'),
++                            ('2024-01-01', '2024-01-31')]:
++            params = dict(fecha_inicio=inicio, fecha_fin=fin)
++            with self.subTest(inicio=inicio), self.assertNumQueries(1):
++                r = self.client.get(self.url, params)
++                self.assertEqual(r.status_code, 200)
++                self.assertEqual((r.data['desde'], r.data['hasta']), (inicio, fin))
++                self.assertEqual(r.data['total_lineas'], 0)
++                self.assertEqual(r.data['cobertura'], 'completa')
++
++    def test_excluye_hoy(self):
++        from datetime import datetime, timedelta
++        from zoneinfo import ZoneInfo
++        hoy = datetime.now(ZoneInfo('America/Mexico_City')).date()
++        params = dict(fecha_inicio=str(hoy - timedelta(days=1)), fecha_fin=str(hoy))
++        with self.assertNumQueries(0):
++            self.assertEqual(self.client.get(self.url, params).status_code, 400)
++
++    def test_permiso_rango(self):
++        params = dict(fecha_inicio='2024-01-01', fecha_fin='2024-01-31')
++        self.assertEqual(APIClient().get(self.url, params).status_code, 401)
++        self.user.has_perm.return_value = False
++        self.assertEqual(self.client.get(self.url, params).status_code, 403)
++        self.user.has_perm.assert_called_with('requisiciones.view_salidas')
++
+     def test_filtros(self):
+         for params in [{}, {'fecha_inicio': self.dia}, dict(self.params, limit=5),
+                        dict(self.params, last_id=1), dict(self.params, folio=''),
+                        dict(self.params, folio='-1'), dict(self.params, folio='1.0'),
+-                       dict(self.params, fecha_fin='2024-03-01'),
++                       dict(fecha_inicio='2024-01-01', fecha_fin='2024-02-01'),
++                       dict(self.params, fecha_fin='2024-02-28'),
++                       dict(self.params, fecha_inicio='2024-2-1'),
++                       dict(self.params, fecha_fin=[self.dia, self.dia]),
+                        dict(self.params, fecha_inicio='2024-02-31'),
+                        dict(fecha_inicio='2099-01-01', fecha_fin='2099-01-01'),
+                        dict(self.params, folio=['1', '2'])]:
+@@ -103,6 +133,22 @@
+                         (vale('A', '2024-03-01'), p), (None, p)]:
+             lineas.append(Salidas(vale_salida=v, producto=prod))
+         Salidas.objects.bulk_create(lineas)
++        # Los extremos pertenecen al rango. El material compartido cuenta una vez.
++        params = dict(fecha_inicio='2024-02-28', fecha_fin='2024-03-01')
++        with self.assertNumQueries(1):
++            periodo = self.client.get(self.url, params)
++        self.assertEqual(periodo.status_code, 200)
++        self.assertEqual(periodo.data['total_lineas'], 1005)
++        self.assertEqual(periodo.data['nombres_material_distintos'], 2)
++        self.assertEqual(periodo.data['sin_distrito'], 1)
++        self.assertEqual(periodo.data['sin_material'], 1)
++        self.assertEqual([g['lineas'] for g in periodo.data['distritos_anonimos']], [1000, 2, 2])
++        self.assertEqual(self.client.get(self.url, dict(params, folio=123))
++                         .data['total_lineas'], 1004)
++        # 31 días inclusivos. El 1 de marzo queda fuera.
++        mes = self.client.get(self.url, dict(fecha_inicio='2024-01-30', fecha_fin=self.dia))
++        self.assertEqual(mes.data['total_lineas'], 1004)
++
+         with self.assertNumQueries(1):
+             r = self.client.get(self.url, self.params)
+         self.assertEqual(r.status_code, 200)
