@@ -460,12 +460,11 @@ class Compra(models.Model):
 
     @property
     def monto_ajustes_administrativos(self):
+        from tesoreria.models import AjusteProveedor
 
         return self.ajustes_proveedor.filter(
-            origen='ADMINISTRATIVO',
+            **AjusteProveedor.FILTROS_REGULARIZACION,
             esta_aprobado=True,
-            nc__tipo_nc__nombre__iexact='Administrativa',
-            nc__completo=True
         ).aggregate(
             total=Sum('monto')
         )['total'] or Decimal('0.00')

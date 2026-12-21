@@ -578,6 +578,11 @@
                         <span class="sv-badge sv-badge-primary">
                             Remanente: $ {{ remanente|floatformat:2 }}
                         </span>
+                        {% if regularizacion_habilitada %}
+                            <span class="sv-badge sv-badge-warning">
+                                Disponible para registrar: $ {{ remanente_registro|floatformat:4 }}
+                            </span>
+                        {% endif %}
                         
                         {% if compra.parcial > 0 %}
                         <span class="sv-badge sv-badge-warning">
@@ -657,6 +662,9 @@
                         </div>
 
                         <input type="hidden" id="remanente_value" value="{{ remanente|unlocalize }}">
+                        {% if regularizacion_habilitada %}
+                            <input type="hidden" id="remanente_registro_value" value="{{ remanente_registro|unlocalize }}">
+                        {% endif %}
                     </div>
 
                     <div class="sv-card-body border-top p-3">
@@ -1145,20 +1153,23 @@ if (paymentForm) {
             monto = monto / tc;
         }
 
-        const tolerancia = 0.2;
-        const valorAComparar =
-            parcialidad > 0 && parcialidad < remanente
-                ? parcialidad
-                : remanente;
+        const limiteRegularizacion = document.getElementById("remanente_registro_value");
+        const limitaParcialidad = !limiteRegularizacion && parcialidad > 0 && parcialidad < remanente;
+        const valorAComparar = limiteRegularizacion
+            ? Number(limiteRegularizacion.value)
+            : (limitaParcialidad ? parcialidad : remanente);
+        // El servidor vuelve a validar con Decimal, sin tolerancia administrativa.
+        const tolerancia = limiteRegularizacion ? 1e-8 : 0.2;
 
         if (monto > valorAComparar + tolerancia) {
             Swal.fire({
                 icon: "error",
                 title: "Monto no válido",
-                text:
-                    parcialidad > 0 && parcialidad < remanente
+                text: limiteRegularizacion
+                    ? "El monto supera el límite autorizado de registro."
+                    : (limitaParcialidad
                         ? "El monto supera la parcialidad permitida."
-                        : "El monto supera el remanente permitido."
+                        : "El monto supera el remanente permitido.")
             });
             event.preventDefault();
             return;

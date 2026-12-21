@@ -404,6 +404,15 @@
                                     {{ ajuste.aprobado_en|date:"d/m/Y H:i" }}
                                 </span>
 
+                                {% if ajuste.esta_aprobado and usuario.tipo.pagos %}
+                                    <a href="{% url 'compras-pagos' ajuste.oc_id %}"
+                                       class="sv-btn sv-btn-outline sv-btn-icon"
+                                       title="Registrar pago autorizado"
+                                       aria-label="Registrar pago autorizado">
+                                        <i class="fa-solid fa-money-check-dollar"></i>
+                                    </a>
+                                {% endif %}
+
                             {% endif %}
 
                         </td>
