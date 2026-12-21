@@ -1,0 +1,179 @@
+diff --git a/api/serializers.py b/api/serializers.py
+--- a/api/serializers.py
++++ b/api/serializers.py
+@@ -404,6 +404,7 @@
+ 
+ 
+ class FiltrosResumenSalidas(serializers.Serializer):
++    version = serializers.ChoiceField(choices=('1', '2'), required=False)
+     fecha_inicio = serializers.DateField(input_formats=['%Y-%m-%d'])
+     fecha_fin = serializers.DateField(input_formats=['%Y-%m-%d'])
+     folio = serializers.IntegerField(min_value=1, max_value=2147483647, required=False)
+@@ -440,6 +441,11 @@
+     distritos_anonimos = GrupoResumenSalidas(many=True)
+ 
+ 
++class ResumenSalidasV2Serializer(ResumenSalidasSerializer):
++    codigos_material_distintos = serializers.IntegerField()
++    sin_codigo = serializers.IntegerField()
++
++
+ class ReporteSolicitudesSerializer(serializers.Serializer):
+     salida_id = serializers.IntegerField()
+     folio_salida = serializers.IntegerField(allow_null=True)
+diff --git a/api/views.py b/api/views.py
+--- a/api/views.py
++++ b/api/views.py
+@@ -1472,7 +1472,9 @@
+ def _resumen_salidas(salidas, fecha_inicio, fecha_fin, folio=None):
+     from collections import Counter
+ 
++    # Mismo filtro de materiales que en Matriz_Salidas para ambas versiones.
+     base = (salidas.order_by()
++            .filter(producto__articulos__producto__producto__servicio=False)
+             .exclude(vale_salida__solicitud__distrito__nombre__in=[
+                 'BRASIL', 'ALTAMIRA ALTERNATIVO', 'VH SECTOR 6', 'Yerod'])
+             .exclude(vale_salida__folio__isnull=True)
+@@ -1486,14 +1488,20 @@
+         zona_pk=F('vale_salida__solicitud__distrito_id'),
+         material_pk=F('producto__articulos__producto__producto_id'),
+         zona=F('vale_salida__solicitud__distrito__nombre'),
++        codigo=F('producto__articulos__producto__producto__codigo'),
+         material=F('producto__articulos__producto__producto__nombre'))
+         .annotate(n=Count('pk')))
+-    distritos, materiales = Counter(), set()
+-    total = sin_material = 0
++    distritos, materiales, codigos = Counter(), set(), set()
++    total = sin_material = sin_codigo = 0
+     for grupo in grupos.iterator(chunk_size=256):
+         n = grupo['n']
+         total += n
+         distritos[(grupo['zona'] or '').strip()] += n
++        codigo = (grupo['codigo'] or '').strip()
++        if codigo:
++            codigos.add(codigo)
++        else:
++            sin_codigo += n
+         nombre = (grupo['material'] or '').strip()
+         if nombre:
+             materiales.add(nombre)
+@@ -1503,6 +1511,7 @@
+     return dict(desde=fecha_inicio.isoformat(), hasta=fecha_fin.isoformat(),
+                 unidad='líneas de salida por producto', cobertura='completa',
+                 total_lineas=total, nombres_material_distintos=len(materiales),
++                codigos_material_distintos=len(codigos), sin_codigo=sin_codigo,
+                 sin_material=sin_material, sin_distrito=sin_distrito,
+                 distritos_anonimos=[
+                     dict(grupo=f'Distrito {i}', lineas=n)
+@@ -1515,7 +1524,8 @@
+ @permission_classes([IsAuthenticated])
+ def resumen_salidas_api(request):
+     from django.db import DatabaseError
+-    from .serializers import FiltrosResumenSalidas, ResumenSalidasSerializer
++    from .serializers import (FiltrosResumenSalidas, ResumenSalidasSerializer,
++                              ResumenSalidasV2Serializer)
+ 
+     if not request.user.has_perm('requisiciones.view_salidas'):
+         return Response({'error': 'Acceso denegado.'}, status=403)
+@@ -1525,11 +1535,14 @@
+             or not filtros.is_valid()):
+         return Response({'error': 'Indique de 1 a 31 días cerrados y un folio opcional válido.'},
+                         status=400)
++    criterios = filtros.validated_data.copy()
++    version = criterios.pop('version', '1')
+     try:
+-        datos = _resumen_salidas(Salidas.objects.all(), **filtros.validated_data)
++        datos = _resumen_salidas(Salidas.objects.all(), **criterios)
+     except (DatabaseError, TimeoutError):
+         return Response({'error': 'Resumen no disponible.'}, status=503)
+-    return Response(ResumenSalidasSerializer(datos).data)
++    salida = ResumenSalidasV2Serializer if version == '2' else ResumenSalidasSerializer
++    return Response(salida(datos).data)
+ 
+ 
+ @api_view(["GET"])
+diff --git a/api/test_resumen_salidas.py b/api/test_resumen_salidas.py
+--- a/api/test_resumen_salidas.py
++++ b/api/test_resumen_salidas.py
+@@ -108,6 +108,72 @@
+         self.assertEqual(r.data['total_lineas'], 0)
+         self.assertEqual(r.data['distritos_anonimos'], [])
+ 
++    def test_versiones_y_permiso(self):
++        for version in ('', '0', '3', '02', ['1', '2']):
++            with self.subTest(version=version), self.assertNumQueries(0):
++                r = self.client.get(self.url, dict(self.params, version=version))
++                self.assertEqual(r.status_code, 400)
++        params = dict(self.params, version='2')
++        self.assertEqual(APIClient().get(self.url, params).status_code, 401)
++        self.assertEqual(self.client.post(self.url + '?version=2', {}).status_code, 405)
++        self.user.has_perm.return_value = False
++        self.assertEqual(self.client.get(self.url, params).status_code, 403)
++        self.user.has_perm.assert_called_with('requisiciones.view_salidas')
++
++    def test_solo_materiales(self):
++        def fila(modelo, **campos):
++            obj = modelo.objects.bulk_create([modelo(**campos)])[0]
++            return obj if obj.pk is not None else modelo.objects.latest('pk')
++
++        def producto(codigo, nombre, servicio=False):
++            p = fila(Product, codigo=codigo, nombre=nombre, servicio=servicio)
++            inv = fila(Inventario, producto=p)
++            art = fila(ArticulosOrdenados, producto=inv)
++            return fila(ArticulosparaSurtir, articulos=art)
++
++        def vale(dia, zona):
++            orden = fila(Order, distrito=fila(Distrito, nombre=zona), folio=123)
++            return fila(ValeSalidas, solicitud=orden, created_at=dia, folio=1, complete=True)
++
++        a = vale(self.dia, 'PRIVADO A')
++        b = vale('2024-03-01', 'PRIVADO B')
++        servicio = producto('S001', 'PRIVADO SERVICIO', True)
++        fila(Salidas, vale_salida=a, producto=servicio, complete=True)
++        fila(Salidas, vale_salida=a, producto=None)
++        for version in ('1', '2'):
++            vacio = self.client.get(self.url, dict(self.params, version=version)).json()
++            self.assertEqual(vacio['total_lineas'], 0)
++            self.assertEqual(vacio['distritos_anonimos'], [])
++            if version == '2':
++                self.assertEqual(vacio['codigos_material_distintos'], 0)
++                self.assertEqual(vacio['sin_codigo'], 0)
++
++        x = producto('01', 'PRIVADO X')
++        y = producto('1', ' PRIVADO X ')
++        for v, prod in [(a, x), (b, x), (b, y), (a, producto(None, 'PRIVADO Y')),
++                        (a, producto('Z', '  ')), (b, producto(' ', 'PRIVADO Y'))]:
++            fila(Salidas, vale_salida=v, producto=prod, complete=False)
++
++        params = dict(self.params, fecha_fin='2024-03-01', folio=123)
++        anterior = self.client.get(self.url, params).json()
++        self.assertEqual(anterior, self.client.get(self.url, dict(params, version='1')).json())
++        self.assertNotIn('sin_codigo', anterior)
++        self.assertNotIn('codigos_material_distintos', anterior)
++        with self.assertNumQueries(1):
++            r = self.client.get(self.url, dict(params, version='2'))
++        self.assertEqual(r.status_code, 200)
++        self.assertIn('no-store', r['Cache-Control'])
++        self.assertEqual(r.json(), dict(anterior, codigos_material_distintos=3, sin_codigo=2))
++        self.assertEqual(r.data['total_lineas'], 6)
++        self.assertEqual(r.data['nombres_material_distintos'], 2)
++        self.assertEqual(r.data['sin_material'], 1)
++        self.assertEqual([g['lineas'] for g in r.data['distritos_anonimos']], [3, 3])
++        self.assertNotIn('PRIVADO', str(r.data))
++        self.assertNotIn('S001', str(r.data))
++        diario = self.client.get(self.url, dict(self.params, version='2')).json()
++        self.assertEqual(diario['total_lineas'], 3)
++        self.assertEqual(diario['codigos_material_distintos'], 2)
++
+     def test_conteos(self):
+         # Evitar señales de negocio y métodos save del proyecto.
+         def fila(modelo, **kwargs):
+@@ -128,7 +194,7 @@
+         p = material('PRIVADO X')
+         lineas = [Salidas(vale_salida=a, producto=p) for _ in range(1000)]
+         for v, prod in [(b, material(' PRIVADO X ')), (b, material('PRIVADO x')),
+-                        (vale(None, folio=124), None), (vale('BRASIL'), p),
++                        (vale(None, folio=124), material('')), (vale('BRASIL'), p),
+                         (vale('A', numero=None), p), (vale('A', '2024-02-28'), p),
+                         (vale('A', '2024-03-01'), p), (None, p)]:
+             lineas.append(Salidas(vale_salida=v, producto=prod))
