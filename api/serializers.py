@@ -403,6 +403,42 @@ class PagoControlBancosSerializer(serializers.ModelSerializer):
         return str(obj.distrito) if obj.distrito else None
 
 
+class FiltrosResumenSalidas(serializers.Serializer):
+    fecha_inicio = serializers.DateField(input_formats=['%Y-%m-%d'])
+    fecha_fin = serializers.DateField(input_formats=['%Y-%m-%d'])
+    folio = serializers.IntegerField(min_value=1, max_value=2147483647, required=False)
+
+    def validate(self, attrs):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        hoy = datetime.now(ZoneInfo('America/Mexico_City')).date()
+        dia = attrs['fecha_inicio']
+        if dia != attrs['fecha_fin'] or dia >= hoy:
+            raise serializers.ValidationError('Se requiere un único día cerrado.')
+        for campo in attrs:
+            if self.initial_data[campo] != str(attrs[campo]):
+                raise serializers.ValidationError('Formato no válido.')
+        return attrs
+
+
+class GrupoResumenSalidas(serializers.Serializer):
+    grupo = serializers.CharField()
+    lineas = serializers.IntegerField()
+
+
+class ResumenSalidasSerializer(serializers.Serializer):
+    desde = serializers.CharField()
+    hasta = serializers.CharField()
+    unidad = serializers.CharField()
+    cobertura = serializers.CharField()
+    total_lineas = serializers.IntegerField()
+    nombres_material_distintos = serializers.IntegerField()
+    sin_material = serializers.IntegerField()
+    sin_distrito = serializers.IntegerField()
+    distritos_anonimos = GrupoResumenSalidas(many=True)
+
+
 class ReporteSolicitudesSerializer(serializers.Serializer):
     salida_id = serializers.IntegerField()
     folio_salida = serializers.IntegerField(allow_null=True)
