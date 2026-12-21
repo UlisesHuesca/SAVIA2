@@ -405,7 +405,7 @@ def compra_edicion(request, pk):
         logger.warning(f"Intento acceso no autorizado a compra edición por usuario  {request.user.first_name} {request.user.last_name}")
         return render(request,'partials/acceso_denegado.html') 
     else:
-        proveedores = Proveedor_direcciones.objects.filter(Q(estatus__nombre="NUEVO") | Q(estatus__nombre="APROBADO"),distrito = usuario.distritos,)
+        proveedores = Proveedor_direcciones.objects.filter(Q(estatus__nombre="NUEVO") | Q(estatus__nombre="APROBADO") | Q(estatus__nombre = "PREAPROBAD"),distrito = usuario.distritos,)
         if proveedores.filter(id = oc.proveedor.id):
             proveedor_obj = proveedores.get(id=oc.proveedor.id)
             proveedor_inicial = {
