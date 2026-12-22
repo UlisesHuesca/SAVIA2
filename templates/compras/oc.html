@@ -677,7 +677,7 @@ function verificar() {
     }
 }
 
-document.getElementById("crear").addEventListener("click", function(event){
+document.getElementById("crear").addEventListener("click", async function(event){
     event.preventDefault();
     var formulario = document.getElementById("id_formulario"); // Evita el comportamiento de submit predeterminado
 
@@ -686,15 +686,54 @@ document.getElementById("crear").addEventListener("click", function(event){
 
     // Si el resultado es true (todas las condiciones se cumplen), procede con el submit
     if (formValid) {
-        var botonCrear = document.getElementById("crear");
-        var indicadorCarga = document.getElementById("loadingIndicator");
-
-        botonCrear.disabled = true;
-        if (indicadorCarga) {
-            bootstrap.Modal.getOrCreateInstance(indicadorCarga).show();
+        const anticipo = document.getElementById("id_monto_anticipo");
+        const original = anticipo.value;
+        const partes = /^(\d*)\.(\d{3,})$/.exec(original);
+        if (document.getElementById("SwitchAnticipo").checked && partes) {
+            // Calcular en centavos exactos, sin errores de punto flotante.
+            const [, entero, fraccion] = partes;
+            const centavos = BigInt(entero + fraccion.slice(0, 2))
+                + (fraccion[2] >= "5" ? 1n : 0n);
+            if (centavos === 0n || centavos > 99999999999999n) {
+                await Swal.fire({
+                    icon: "error",
+                    title: "Revisa el anticipo",
+                    text: "El importe redondeado debe estar entre $0.01 y $999,999,999,999.99."
+                });
+                anticipo.focus();
+                return;
+            }
+            const digitos = centavos.toString().padStart(3, "0");
+            const sugerido = digitos.slice(0, -2) + "." + digitos.slice(-2);
+            const mostrar = valor => {
+                const [unidades, decimales] = valor.split(".");
+                return "$" + (unidades || "0").replace(/\B(?=(\d{3})+(?!\d))/g, ",") + "." + decimales;
+            };
+            const respuesta = await Swal.fire({
+                icon: "warning",
+                title: "¿Redondear el anticipo?",
+                text: "El anticipo admite dos decimales. ¿Quieres cambiar "
+                    + mostrar(original) + " a " + mostrar(sugerido) + " y continuar con la creación de la OC?",
+                showCancelButton: true,
+                confirmButtonText: "Redondear y continuar",
+                cancelButtonText: "Corregir manualmente",
+                focusCancel: true,
+                returnFocus: false
+            });
+            if (!respuesta.isConfirmed || anticipo.value !== original) {
+                anticipo.focus();
+                return;
+            }
+            anticipo.value = sugerido;
+            anticipo.dispatchEvent(new Event("change", { bubbles: true }));
         }
 
-        // Dispara el evento submit del formulario sin deshabilitar el token CSRF.
+        const campo = formulario.querySelector(':invalid');
+        if (campo && !campo.getClientRects().length) {
+            const nombre = campo.labels?.[0]?.textContent.trim() || campo.name || campo.id;
+            alert(nombre + ": " + campo.validationMessage);
+            return;
+        }
         formulario.requestSubmit();
     }
 });
@@ -1412,7 +1451,11 @@ document.getElementById("id_formulario").addEventListener("submit", function(eve
 
     //código para borrar datos del localStorage
     var btn_crear = document.getElementById("crear");
-    btn_crear.classList.add('disabled')
+    btn_crear.disabled = true;
+    const indicador = document.getElementById("loadingIndicator");
+    if (indicador && window.bootstrap?.Modal) {
+        bootstrap.Modal.getOrCreateInstance(indicador).show();
+    }
     var oc = document.getElementById("oc").getAttribute("target");
     localStorage.removeItem("id_formulario_" + oc);
     console.log("Datos borrados para OC:", oc);
