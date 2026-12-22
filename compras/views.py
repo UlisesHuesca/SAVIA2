@@ -4774,7 +4774,7 @@ def editar_comparativo(request, pk):
                 articulo.completo = True
                 articulo.save()
                 messages.success(request, 'Se ha agregado el artículo exitosamente')
-                return redirect('editar-comparativo')
+                return redirect('editar-comparativo', pk=pk)
         
     context= {
         'productos':productos,
