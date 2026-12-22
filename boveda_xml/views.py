@@ -15,6 +15,7 @@ from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_http_methods, require_POST
 from io import StringIO
 
+from decimal import Decimal, InvalidOperation
 from .filters import CFDIFilter
 from .forms import CargaMasivaXMLForm
 from .models import CFDI
@@ -46,6 +47,7 @@ from user.decorators import perfil_seleccionado_required
 import qrcode
 import tempfile
 import io
+import logging
 
 from num2words import num2words
 
@@ -54,6 +56,39 @@ from zipfile import ZipFile, BadZipFile
 
 from datetime import timedelta, datetime, time
 
+
+
+logger = logging.getLogger(__name__)
+
+
+def _to_float(valor, default=0.0):
+    if valor is None:
+        return default
+    if isinstance(valor, (int, float, Decimal)):
+        return float(valor)
+    texto = str(valor).strip().replace(',', '')
+    if texto == '' or texto.upper() in {'N/A', 'NA', 'EXENTO', 'NONE', 'NULL'}:
+        return default
+    try:
+        return float(texto)
+    except (ValueError, TypeError):
+        return default
+
+
+def _dec(valor, default='0'):
+    if isinstance(valor, Decimal):
+        return valor
+    try:
+        if valor is None or str(valor).strip().upper() in {'', 'N/A', 'NA', 'NONE'}:
+            return Decimal(default)
+        return Decimal(str(valor))
+    except (InvalidOperation, TypeError, ValueError):
+        return Decimal(default)
+
+
+def _fmt4(valor):
+    """Siempre 4 decimales, ej: 1.0000, 16,455.7000"""
+    return f"{_dec(valor):,.4f}"
 
 
 @perfil_seleccionado_required
@@ -490,51 +525,362 @@ def relacionar_cfdi_compra(request, pk):
 
 
 
-# Create your views here.
+# # Create your views here.
+# @perfil_seleccionado_required
+# def generar_cfdi(request, pk):
+#     factura = get_object_or_404(CFDI, id=pk)
+
+#     try:
+#         if (factura.tipo_comprobante or '').upper() == 'P':
+#             buffer = cfdi_pdf_pago(factura)
+#         else:
+#             buffer = cfdi_pdf(factura)
+#     except (ValueError, ErrorDatosPDF) as error:
+#         return HttpResponse(str(error), status=400)
+
+#     response = FileResponse(
+#         buffer,
+#         content_type='application/pdf',
+#     )
+
+#     response['Content-Disposition'] = (
+#         f'inline; filename="{factura.uuid}.pdf"'
+#     )
+
+#     return response
+
 @perfil_seleccionado_required
 def generar_cfdi(request, pk):
-    factura = get_object_or_404(CFDI, id=pk)
+    # Compatibilidad: si pk es Facturas.id (desde matriz_factura_no_modal) o CFDI.id
+    factura = CFDI.objects.filter(factura_compra_id=pk).first()
+    if factura is None:
+        factura = CFDI.objects.filter(id=pk).first()
+    if factura is None:
+        # Último recurso: si es una Facturas sin vínculo en bóveda, se usa directo
+        from tesoreria.models import Facturas
+        factura = get_object_or_404(Facturas, id=pk)
 
     try:
-        if (factura.tipo_comprobante or '').upper() == 'P':
+        tipo = (getattr(factura, 'tipo_comprobante', '') or '').upper()
+        if tipo == 'P':
             buffer = cfdi_pdf_pago(factura)
         else:
             buffer = cfdi_pdf(factura)
     except (ValueError, ErrorDatosPDF) as error:
+        logger.warning('Error controlado generando CFDI %s: %s', pk, error)
         return HttpResponse(str(error), status=400)
+    except Exception as error:
+        logger.exception('Error inesperado generando CFDI %s', pk)
+        return HttpResponse(f'No fue posible generar la representación: {error}', status=400)
 
-    response = FileResponse(
-        buffer,
-        content_type='application/pdf',
-    )
-
-    response['Content-Disposition'] = (
-        f'inline; filename="{factura.uuid}.pdf"'
-    )
-
+    uuid = getattr(factura, 'uuid', '') or 'cfdi'
+    response = FileResponse(buffer, content_type='application/pdf')
+    response['Content-Disposition'] = f'inline; filename="{uuid}.pdf"'
     return response
 
+# def cfdi_pdf(factura):
+#     data = preparar_datos_pdf(factura)
+
+#     if not data:
+#         raise ValueError(
+#             'No fue posible obtener la información del CFDI.'
+#         )
+
+#     prussian_blue = Color(0.0859375,0.1953125,0.30859375)
+#     if not data:
+#         return HttpResponse("Error al parsear el archivo XML", status=400)
+
+#     buffer = io.BytesIO()
+#     c = canvas.Canvas(buffer, pagesize=letter)
+#     width, height = letter
+    
+#     # Generar código QR
+#     qr_data = f"https://verificacfdi.facturaelectronica.sat.gob.mx/default.aspx?id={data['uuid']}&re={data['rfc_emisor']}&rr={data['rfc_receptor']}&tt={data['total']}&fe={data['sello_cfd'][-8:]}"
+#     qr_img = qrcode.make(qr_data)
+    
+#     with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as temp_file:
+#         qr_img.save(temp_file)
+#         temp_file.seek(0)
+#         qr_x = 500
+#         qr_y = height - 700
+#         qr_size = 2.75 * cm
+#         c.drawImage(temp_file.name, qr_x, qr_y, qr_size, qr_size)
+
+#     # Título
+#     c.setFillColor(prussian_blue)
+#     c.setFont("Helvetica-Bold", 10)
+#     c.drawString(30, height - 40, "FACTURA GENERADA POR SAVIA 2.0")
+
+#     # Datos del Emisor
+#     c.setFillColor(black)
+#     c.setFont("Helvetica-Bold", 12)
+#     c.drawString(30, height - 80, "Datos del Emisor:")
+    
+#     c.setFont("Helvetica", 8)
+#     alineado_x = 30
+#     alineado_y = height - 100
+#     alineado_y2 = alineado_y
+#     line_height = 12
+
+#     c.drawString(alineado_x, alineado_y, f"Folio: {data['folio']}")
+#     alineado_y -= line_height
+#     c.drawString(alineado_x, alineado_y, f"RFC: {data['rfc_emisor']}")
+#     alineado_y -= line_height
+#     c.drawString(alineado_x, alineado_y, f"Nombre: {data['nombre_emisor']}")
+#     alineado_y -= line_height
+#     c.drawString(alineado_x, alineado_y, f"Régimen Fiscal: {data['regimen_fiscal_emisor']}")
+#     alineado_y -= line_height
+#     c.drawString(alineado_x, alineado_y, f"Lugar de Expedición: {data['lugar_expedicion']}")
+#     alineado_y -= line_height
+#     c.drawString(alineado_x, alineado_y, f"Fecha y hora de expedición: {data['fecha']}")
+#     alineado_y -= line_height
+#     c.drawString(alineado_x, alineado_y, f"Moneda: {data['moneda']}")
+#     alineado_y -= line_height
+#     c.drawString(alineado_x, alineado_y, f"Forma de Pago: {data['forma_pago']}")
+
+#     # Datos del Receptor
+#     alineado_y -= 2 * line_height
+#     c.setFont("Helvetica-Bold", 12)
+#     c.drawString(alineado_x + 350, height - 80, "Datos del Receptor:")
+    
+#     c.setFont("Helvetica", 8)
+#     alineado_y -= line_height
+#     c.drawString(alineado_x + 350, alineado_y2, f"RFC: {data['rfc_receptor']}")
+#     alineado_y2 -= line_height
+#     c.drawString(alineado_x + 350, alineado_y2, f"Nombre: {data['nombre_receptor']}")
+#     alineado_y2 -= line_height
+#     c.drawString(alineado_x + 350, alineado_y2, f"Régimen Fiscal: {data['regimen_fiscal_receptor']}")
+#     alineado_y2 -= line_height
+#     c.drawString(alineado_x + 350, alineado_y2, f"Régimen Fiscal: {data['codigo_postal']}")
+#     alineado_y2 -= line_height
+#     c.drawString(alineado_x + 350, alineado_y2, f"Uso del CFDI: {data['uso_cfdi']}")
+    
+
+#     # Conceptos (Tabla)
+#     alineado_y -= line_height
+#     # Configuración del estilo para los párrafos
+#     styles = getSampleStyleSheet()
+#     styleN = styles['Normal']
+#     styleN.wordWrap = 'CJK'  # Ajusta automáticamente el texto
+#     # Crear un estilo personalizado
+#     custom_style = ParagraphStyle(
+#         'CustomStyle',
+#         parent=styleN,
+#         fontSize=6,  # Ajusta el tamaño del texto aquí
+#         leading=7,   # Ajusta el interlineado aquí si es necesario
+#     )
+
+#     # Preparamos los datos de la tabla
+#     table_data = [["CANT", "CLAVE", "CONCEPTO", "U DE M", "P.U.", "IMPORTE", "IMPUESTO", "TIPO TASA"]]
+#     for item in data['resultados']:
+#         descripcion = item['descripcion']
+#         cantidad = float(item['cantidad'])
+#         unidad = item['unidad']
+#         valor_unitario = float(item['precio'])
+#         importe = float(item['importe'])
+#         # Verificar y convertir solo si el valor no es 'N/A'
+#          # Inicializar las variables impuesto y tasa
+#         impuesto = item['impuesto']
+#         tasa = item['tasa_cuota']
+#         if impuesto != 'N/A':
+#             impuesto = float(impuesto)
+#         else:
+#             impuesto = 0.0  # o cualquier valor predeterminado que consideres adecuado
+        
+#         if tasa != 'N/A':
+#             tasa = float(tasa)
+#         else:
+#             tasa = 0.0  # o cualquier valor predeterminado que consideres adecuado
+#         clave = item['clave']
+#          # Crear un párrafo para la descripción
+#         descripcion_paragraph = Paragraph(descripcion, custom_style)
+#         unidad_paragraph = Paragraph(unidad, custom_style)
+#         table_data.append([
+#             f"{cantidad:.2f}",
+#             clave,
+#             descripcion_paragraph,
+#             unidad_paragraph,
+#             f"{valor_unitario:,.2f}",
+#             f"{importe:,.2f}",
+#             f"{impuesto:,.2f}",
+#             f"{tasa:.2f}",
+#         ])
+
+#     # Crear la tabla
+#     table = Table(table_data, colWidths=[1.0 * cm, 1.5 * cm, 8.5 * cm, 1.5 * cm, 2 * cm, 2 * cm, 1.5 * cm, 1.5 * cm, 1.5 * cm])
+#     table.setStyle(TableStyle([
+#         ('INNERGRID', (0, 0), (-1, -1), 0.25, colors.black),
+#         ('BOX', (0, 0), (-1, -1), 0.25, colors.black),
+#         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+#         ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+#         ('FONTSIZE', (0, 0), (-1, 0), 6),
+#         ('BACKGROUND', (0, 0), (-1, 0), prussian_blue),
+#         ('TEXTCOLOR', (0, 1), (-1, -1), colors.black),
+#         ('FONTSIZE', (0, 1), (-1, -1), 7),
+#     ]))
+
+#     # Guardar la tabla en el PDF
+#     table.wrapOn(c, width, height)
+#     table.drawOn(c, alineado_x, alineado_y - len(table_data) * line_height)
+
+#     # Ajustar el alineado_y para seguir escribiendo debajo de la tabla
+#     alineado_y -= len(table_data) * line_height + 2 * line_height
+
+#     # Totales
+#     c.setFont("Helvetica-Bold", 12)
+   
+#     c.setFont("Helvetica", 10)
+#     alineado_y -= line_height
+
+#      # Importe con letra
+#     alineado_y -= 2 * line_height
+#     c.drawString(alineado_x, alineado_y, "Importe con Letra:")
+#     total_letras = num2words(float(data['total']), lang='es', to='currency', currency='MXN')
+#     c.drawString(alineado_x, alineado_y - 10, total_letras)
+#     #c.drawRightString(alineado_x, alineado_y , f"{data['importe_con_letra']}")
+#     # REC (Dist del eje Y, Dist del eje X, LARGO DEL RECT, ANCHO DEL RECT)
+#     c.setFillColor(prussian_blue)
+#     c.rect(alineado_x + 390 ,alineado_y - 50,110,62, fill=True, stroke=False) #Barra azul superior | Subtotal
+#     c.setFillColor(white)
+#     c.drawRightString(alineado_x + 500, alineado_y , f"Subtotal:")
+#     c.setFillColor(black)
+#     c.drawRightString(alineado_x + 555, alineado_y, f"{float(data['subtotal']):,.2f}")
+#     alineado_y -= line_height
+#     c.setFillColor(white)
+#     c.drawRightString(alineado_x + 500, alineado_y, f"Impuestos trasladados:")
+#     c.setFillColor(black)
+#     c.drawRightString(alineado_x + 555, alineado_y, f"{float(data['impuestos']):,.2f}")
+#     alineado_y -= line_height
+  
+
+#     iva_retenido = data.get('iva_retenido') or 0
+#     isr_retenido = data.get('isr_retenido') or 0
+
+#     # IVA retenido
+#     if iva_retenido > 0:
+#         c.setFillColor(white)
+#         c.drawRightString(
+#             alineado_x + 500,
+#             alineado_y,
+#             "IVA retenido:",
+#         )
+
+#         c.setFillColor(black)
+#         c.drawRightString(
+#             alineado_x + 555,
+#             alineado_y,
+#             f"{float(iva_retenido):,.2f}",
+#         )
+
+#         alineado_y -= line_height
+
+#     # ISR retenido
+#     if isr_retenido > 0:
+#         c.setFillColor(white)
+#         c.drawRightString(
+#             alineado_x + 500,
+#             alineado_y,
+#             "ISR retenido:",
+#         )
+
+#         c.setFillColor(black)
+#         c.drawRightString(
+#             alineado_x + 555,
+#             alineado_y,
+#             f"{float(isr_retenido):,.2f}",
+#         )
+
+#         alineado_y -= line_height
+#     c.setFillColor(white)
+#     c.drawRightString(alineado_x + 500, alineado_y, f"Total:")
+#     c.setFillColor(black)
+#     c.drawRightString(alineado_x + 555, alineado_y, f"{float(data['total']):,.2f}")
+#     # Otros detalles
+    
+
+#     otros_detalles = [
+#         ["Folio Fiscal", "Fecha y Hora de Certificación", "No. Certificado Digital", "Método de Pago"],
+#         [data['uuid'], data['fecha_timbrado'], data['no_certificado'], data['metodo_pago']]
+#     ]
+#     detalles_table = Table(otros_detalles, colWidths=[5 * cm, 5 * cm, 4.5 * cm, 4.5 * cm])
+#     detalles_table.setStyle(TableStyle([
+#         ('INNERGRID', (0, 0), (-1, -1), 0.25, colors.black),
+#         ('BOX', (0, 0), (-1, -1), 0.25, colors.black),
+#         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+#         ('BACKGROUND', (0, 0), (-1, 0), prussian_blue),
+#         ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+#         ('FONTSIZE', (0, 0), (-1, 0), 8),
+#         ('TEXTCOLOR', (0, 1), (-1, -1), colors.black),
+#         ('FONTSIZE', (0, 1), (-1, -1), 6),
+#     ]))
+
+#     # Guardar la tabla de detalles en el PDF
+#     detalles_table.wrapOn(c, width, height)
+#     detalles_table.drawOn(c, alineado_x, 180)
+#     alineado_y -= 4 * line_height
+#      # Utilizar Paragraph para las líneas largas
+#     styles = getSampleStyleSheet()
+#     styleN = styles["BodyText"]
+#     styleN.fontSize = 6
+#     c.setFont("Helvetica", 6)
+#     c.line(30,177,580,177)
+#     c.drawString(alineado_x, 170, f"ESTE DOCUMENTO ES UNA REPRESENTACIÓN IMPRESA DE UN CFDI v4.0")
+    
+#     # Reducir el ancho de los párrafos
+#     reduced_width = width * 0.7  # Ajusta este valor según sea necesario
+
+#     sello_cfd_paragraph = Paragraph(f"Sello Digital del CFDI: {data['sello_cfd']}", styleN)
+#     sello_cfd_paragraph.wrapOn(c,  reduced_width, line_height * 4)
+#     sello_cfd_paragraph.drawOn(c, alineado_x, 130)
+#     alineado_y -= line_height * 5
+    
+#     sello_sat_paragraph = Paragraph(f"Sello del SAT: {data['sello_sat']}", styleN)
+#     sello_sat_paragraph.wrapOn(c,  reduced_width, line_height * 4)
+#     sello_sat_paragraph.drawOn(c, alineado_x, 90)
+#     alineado_y -= line_height * 3
+#     c.drawString(alineado_x, 40, f"No. serie CSD SAT {data['no_certificadoSAT']}")
+
+#     sello_cfd_paragraph = Paragraph(f"Cadena Original del complemento de certificación digital del SAT: {data['cadena_original']}", styleN)
+#     sello_cfd_paragraph.wrapOn(c,  reduced_width, line_height * 4)
+#     sello_cfd_paragraph.drawOn(c, alineado_x, 50)
+#     alineado_y -= line_height * 5
+    
+   
+
+#     c.showPage()
+#     c.save()
+
+#     buffer.seek(0)
+#     return buffer
 
 def cfdi_pdf(factura):
     data = preparar_datos_pdf(factura)
-
     if not data:
-        raise ValueError(
-            'No fue posible obtener la información del CFDI.'
-        )
+        raise ValueError('No fue posible obtener la información del CFDI.')
 
-    prussian_blue = Color(0.0859375,0.1953125,0.30859375)
-    if not data:
-        return HttpResponse("Error al parsear el archivo XML", status=400)
-
+    prussian_blue = Color(0.0859375, 0.1953125, 0.30859375)
     buffer = io.BytesIO()
     c = canvas.Canvas(buffer, pagesize=letter)
     width, height = letter
-    
-    # Generar código QR
-    qr_data = f"https://verificacfdi.facturaelectronica.sat.gob.mx/default.aspx?id={data['uuid']}&re={data['rfc_emisor']}&rr={data['rfc_receptor']}&tt={data['total']}&fe={data['sello_cfd'][-8:]}"
+
+    total_dec = _dec(data.get('total'))
+    subtotal_dec = _dec(data.get('subtotal'))
+    impuestos_dec = _dec(data.get('impuestos'))
+    iva_retenido = _dec(data.get('iva_retenido'))
+    isr_retenido = _dec(data.get('isr_retenido'))
+
+    uuid = str(data.get('uuid') or '')
+    rfc_emisor = str(data.get('rfc_emisor') or '')
+    rfc_receptor = str(data.get('rfc_receptor') or '')
+    sello_cfd = str(data.get('sello_cfd') or '')
+
+    # QR
+    qr_data = (
+        "https://verificacfdi.facturaelectronica.sat.gob.mx/default.aspx"
+        f"?id={uuid}&re={rfc_emisor}&rr={rfc_receptor}"
+        f"&tt={total_dec:.4f}&fe={sello_cfd[-8:]}"
+    )
     qr_img = qrcode.make(qr_data)
-    
     with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as temp_file:
         qr_img.save(temp_file)
         temp_file.seek(0)
@@ -543,108 +889,90 @@ def cfdi_pdf(factura):
         qr_size = 2.75 * cm
         c.drawImage(temp_file.name, qr_x, qr_y, qr_size, qr_size)
 
-    # Título
     c.setFillColor(prussian_blue)
     c.setFont("Helvetica-Bold", 10)
     c.drawString(30, height - 40, "FACTURA GENERADA POR SAVIA 2.0")
 
-    # Datos del Emisor
     c.setFillColor(black)
     c.setFont("Helvetica-Bold", 12)
     c.drawString(30, height - 80, "Datos del Emisor:")
-    
+
     c.setFont("Helvetica", 8)
     alineado_x = 30
     alineado_y = height - 100
     alineado_y2 = alineado_y
     line_height = 12
 
-    c.drawString(alineado_x, alineado_y, f"Folio: {data['folio']}")
-    alineado_y -= line_height
-    c.drawString(alineado_x, alineado_y, f"RFC: {data['rfc_emisor']}")
-    alineado_y -= line_height
-    c.drawString(alineado_x, alineado_y, f"Nombre: {data['nombre_emisor']}")
-    alineado_y -= line_height
-    c.drawString(alineado_x, alineado_y, f"Régimen Fiscal: {data['regimen_fiscal_emisor']}")
-    alineado_y -= line_height
-    c.drawString(alineado_x, alineado_y, f"Lugar de Expedición: {data['lugar_expedicion']}")
-    alineado_y -= line_height
-    c.drawString(alineado_x, alineado_y, f"Fecha y hora de expedición: {data['fecha']}")
-    alineado_y -= line_height
-    c.drawString(alineado_x, alineado_y, f"Moneda: {data['moneda']}")
-    alineado_y -= line_height
-    c.drawString(alineado_x, alineado_y, f"Forma de Pago: {data['forma_pago']}")
+    c.drawString(alineado_x, alineado_y, f"Folio: {data.get('folio') or ''}"); alineado_y -= line_height
+    c.drawString(alineado_x, alineado_y, f"RFC: {rfc_emisor}"); alineado_y -= line_height
+    c.drawString(alineado_x, alineado_y, f"Nombre: {data.get('nombre_emisor') or ''}"); alineado_y -= line_height
+    c.drawString(alineado_x, alineado_y, f"Régimen Fiscal: {data.get('regimen_fiscal_emisor') or ''}"); alineado_y -= line_height
+    c.drawString(alineado_x, alineado_y, f"Lugar de Expedición: {data.get('lugar_expedicion') or ''}"); alineado_y -= line_height
+    c.drawString(alineado_x, alineado_y, f"Fecha y hora de expedición: {data.get('fecha') or ''}"); alineado_y -= line_height
+    c.drawString(alineado_x, alineado_y, f"Moneda: {data.get('moneda') or ''}"); alineado_y -= line_height
+    c.drawString(alineado_x, alineado_y, f"Forma de Pago: {data.get('forma_pago') or ''}")
 
-    # Datos del Receptor
     alineado_y -= 2 * line_height
     c.setFont("Helvetica-Bold", 12)
     c.drawString(alineado_x + 350, height - 80, "Datos del Receptor:")
-    
+
     c.setFont("Helvetica", 8)
     alineado_y -= line_height
-    c.drawString(alineado_x + 350, alineado_y2, f"RFC: {data['rfc_receptor']}")
-    alineado_y2 -= line_height
-    c.drawString(alineado_x + 350, alineado_y2, f"Nombre: {data['nombre_receptor']}")
-    alineado_y2 -= line_height
-    c.drawString(alineado_x + 350, alineado_y2, f"Régimen Fiscal: {data['regimen_fiscal_receptor']}")
-    alineado_y2 -= line_height
-    c.drawString(alineado_x + 350, alineado_y2, f"Régimen Fiscal: {data['codigo_postal']}")
-    alineado_y2 -= line_height
-    c.drawString(alineado_x + 350, alineado_y2, f"Uso del CFDI: {data['uso_cfdi']}")
-    
+    c.drawString(alineado_x + 350, alineado_y2, f"RFC: {rfc_receptor}"); alineado_y2 -= line_height
+    c.drawString(alineado_x + 350, alineado_y2, f"Nombre: {data.get('nombre_receptor') or ''}"); alineado_y2 -= line_height
+    c.drawString(alineado_x + 350, alineado_y2, f"Régimen Fiscal: {data.get('regimen_fiscal_receptor') or ''}"); alineado_y2 -= line_height
+    c.drawString(alineado_x + 350, alineado_y2, f"C.P.: {data.get('codigo_postal') or ''}"); alineado_y2 -= line_height
+    c.drawString(alineado_x + 350, alineado_y2, f"Uso del CFDI: {data.get('uso_cfdi') or ''}")
 
-    # Conceptos (Tabla)
     alineado_y -= line_height
-    # Configuración del estilo para los párrafos
     styles = getSampleStyleSheet()
     styleN = styles['Normal']
-    styleN.wordWrap = 'CJK'  # Ajusta automáticamente el texto
-    # Crear un estilo personalizado
+    styleN.wordWrap = 'CJK'
     custom_style = ParagraphStyle(
         'CustomStyle',
         parent=styleN,
-        fontSize=6,  # Ajusta el tamaño del texto aquí
-        leading=7,   # Ajusta el interlineado aquí si es necesario
+        fontSize=6,
+        leading=7,
     )
 
-    # Preparamos los datos de la tabla
+    # 8 columnas: CANT, CLAVE, CONCEPTO, U DE M, P.U., IMPORTE, IMPUESTO, TIPO TASA
     table_data = [["CANT", "CLAVE", "CONCEPTO", "U DE M", "P.U.", "IMPORTE", "IMPUESTO", "TIPO TASA"]]
-    for item in data['resultados']:
-        descripcion = item['descripcion']
-        cantidad = float(item['cantidad'])
-        unidad = item['unidad']
-        valor_unitario = float(item['precio'])
-        importe = float(item['importe'])
-        # Verificar y convertir solo si el valor no es 'N/A'
-         # Inicializar las variables impuesto y tasa
-        impuesto = item['impuesto']
-        tasa = item['tasa_cuota']
-        if impuesto != 'N/A':
-            impuesto = float(impuesto)
+
+    for item in (data.get('resultados') or []):
+        descripcion = str(item.get('descripcion') or '')
+        cantidad = _dec(item.get('cantidad'))
+        unidad = str(item.get('unidad') or '')
+        valor_unitario = _dec(item.get('precio'))
+        importe = _dec(item.get('importe'))
+        impuesto = _dec(item.get('impuesto'))
+        clave = str(item.get('clave') or '')
+
+        tasa_raw = str(item.get('tasa_cuota') or '').strip()
+        if tasa_raw.upper() in {'EXENTO', 'N/A', 'NA', 'NONE', ''}:
+            tasa_texto = 'Exento' if tasa_raw.upper() == 'EXENTO' else '0.0000'
         else:
-            impuesto = 0.0  # o cualquier valor predeterminado que consideres adecuado
-        
-        if tasa != 'N/A':
-            tasa = float(tasa)
-        else:
-            tasa = 0.0  # o cualquier valor predeterminado que consideres adecuado
-        clave = item['clave']
-         # Crear un párrafo para la descripción
+            partes = [p.strip() for p in tasa_raw.split(',') if p.strip()]
+            tasa_texto = ', '.join(_fmt4(p) for p in partes) if partes else '0.0000'
+
         descripcion_paragraph = Paragraph(descripcion, custom_style)
         unidad_paragraph = Paragraph(unidad, custom_style)
+
         table_data.append([
-            f"{cantidad:.2f}",
+            f"{cantidad:.4f}",      # 1.00 -> 1.0000
             clave,
             descripcion_paragraph,
             unidad_paragraph,
-            f"{valor_unitario:,.2f}",
-            f"{importe:,.2f}",
-            f"{impuesto:,.2f}",
-            f"{tasa:.2f}",
+            _fmt4(valor_unitario),  # 16,455.7000
+            _fmt4(importe),         # 16,455.7000
+            _fmt4(impuesto),        # 0.0000
+            tasa_texto,             # Exento o 0.0125
         ])
 
-    # Crear la tabla
-    table = Table(table_data, colWidths=[1.0 * cm, 1.5 * cm, 8.5 * cm, 1.5 * cm, 2 * cm, 2 * cm, 1.5 * cm, 1.5 * cm, 1.5 * cm])
+    # 8 colWidths para 8 columnas (antes había 9 y por eso tronaba)
+    table = Table(
+        table_data,
+        colWidths=[1.2 * cm, 1.6 * cm, 7.8 * cm, 1.4 * cm, 1.8 * cm, 1.8 * cm, 1.6 * cm, 1.4 * cm],
+    )
     table.setStyle(TableStyle([
         ('INNERGRID', (0, 0), (-1, -1), 0.25, colors.black),
         ('BOX', (0, 0), (-1, -1), 0.25, colors.black),
@@ -656,88 +984,65 @@ def cfdi_pdf(factura):
         ('FONTSIZE', (0, 1), (-1, -1), 7),
     ]))
 
-    # Guardar la tabla en el PDF
     table.wrapOn(c, width, height)
     table.drawOn(c, alineado_x, alineado_y - len(table_data) * line_height)
-
-    # Ajustar el alineado_y para seguir escribiendo debajo de la tabla
     alineado_y -= len(table_data) * line_height + 2 * line_height
 
     # Totales
-    c.setFont("Helvetica-Bold", 12)
-   
     c.setFont("Helvetica", 10)
     alineado_y -= line_height
 
-     # Importe con letra
     alineado_y -= 2 * line_height
     c.drawString(alineado_x, alineado_y, "Importe con Letra:")
-    total_letras = num2words(float(data['total']), lang='es', to='currency', currency='MXN')
+    try:
+        total_letras = num2words(total_dec, lang='es', to='currency', currency='MXN')
+    except Exception:
+        total_letras = ''
     c.drawString(alineado_x, alineado_y - 10, total_letras)
-    #c.drawRightString(alineado_x, alineado_y , f"{data['importe_con_letra']}")
-    # REC (Dist del eje Y, Dist del eje X, LARGO DEL RECT, ANCHO DEL RECT)
+
     c.setFillColor(prussian_blue)
-    c.rect(alineado_x + 390 ,alineado_y - 50,110,62, fill=True, stroke=False) #Barra azul superior | Subtotal
-    c.setFillColor(white)
-    c.drawRightString(alineado_x + 500, alineado_y , f"Subtotal:")
-    c.setFillColor(black)
-    c.drawRightString(alineado_x + 555, alineado_y, f"{float(data['subtotal']):,.2f}")
-    alineado_y -= line_height
-    c.setFillColor(white)
-    c.drawRightString(alineado_x + 500, alineado_y, f"Impuestos trasladados:")
-    c.setFillColor(black)
-    c.drawRightString(alineado_x + 555, alineado_y, f"{float(data['impuestos']):,.2f}")
-    alineado_y -= line_height
-  
+    c.rect(alineado_x + 390, alineado_y - 50, 110, 62, fill=True, stroke=False)
 
-    iva_retenido = data.get('iva_retenido') or 0
-    isr_retenido = data.get('isr_retenido') or 0
+    c.setFillColor(white)
+    c.drawRightString(alineado_x + 500, alineado_y, "Subtotal:")
+    c.setFillColor(black)
+    c.drawRightString(alineado_x + 555, alineado_y, _fmt4(subtotal_dec))
+    alineado_y -= line_height
 
-    # IVA retenido
+    c.setFillColor(white)
+    c.drawRightString(alineado_x + 500, alineado_y, "Impuestos trasladados:")
+    c.setFillColor(black)
+    c.drawRightString(alineado_x + 555, alineado_y, _fmt4(impuestos_dec))
+    alineado_y -= line_height
+
     if iva_retenido > 0:
         c.setFillColor(white)
-        c.drawRightString(
-            alineado_x + 500,
-            alineado_y,
-            "IVA retenido:",
-        )
-
+        c.drawRightString(alineado_x + 500, alineado_y, "IVA retenido:")
         c.setFillColor(black)
-        c.drawRightString(
-            alineado_x + 555,
-            alineado_y,
-            f"{float(iva_retenido):,.2f}",
-        )
-
+        c.drawRightString(alineado_x + 555, alineado_y, _fmt4(iva_retenido))
         alineado_y -= line_height
 
-    # ISR retenido
     if isr_retenido > 0:
         c.setFillColor(white)
-        c.drawRightString(
-            alineado_x + 500,
-            alineado_y,
-            "ISR retenido:",
-        )
-
+        c.drawRightString(alineado_x + 500, alineado_y, "ISR retenido:")
         c.setFillColor(black)
-        c.drawRightString(
-            alineado_x + 555,
-            alineado_y,
-            f"{float(isr_retenido):,.2f}",
-        )
-
+        c.drawRightString(alineado_x + 555, alineado_y, _fmt4(isr_retenido))
         alineado_y -= line_height
-    c.setFillColor(white)
-    c.drawRightString(alineado_x + 500, alineado_y, f"Total:")
-    c.setFillColor(black)
-    c.drawRightString(alineado_x + 555, alineado_y, f"{float(data['total']):,.2f}")
-    # Otros detalles
-    
 
+    c.setFillColor(white)
+    c.drawRightString(alineado_x + 500, alineado_y, "Total:")
+    c.setFillColor(black)
+    c.drawRightString(alineado_x + 555, alineado_y, _fmt4(total_dec))
+
+    # Otros detalles: TODO a str() para evitar TypeError/AttributeError con datetime
     otros_detalles = [
         ["Folio Fiscal", "Fecha y Hora de Certificación", "No. Certificado Digital", "Método de Pago"],
-        [data['uuid'], data['fecha_timbrado'], data['no_certificado'], data['metodo_pago']]
+        [
+            str(data.get('uuid') or ''),
+            str(data.get('fecha_timbrado') or ''),
+            str(data.get('no_certificado') or ''),
+            str(data.get('metodo_pago') or ''),
+        ],
     ]
     detalles_table = Table(otros_detalles, colWidths=[5 * cm, 5 * cm, 4.5 * cm, 4.5 * cm])
     detalles_table.setStyle(TableStyle([
@@ -750,46 +1055,39 @@ def cfdi_pdf(factura):
         ('TEXTCOLOR', (0, 1), (-1, -1), colors.black),
         ('FONTSIZE', (0, 1), (-1, -1), 6),
     ]))
-
-    # Guardar la tabla de detalles en el PDF
     detalles_table.wrapOn(c, width, height)
     detalles_table.drawOn(c, alineado_x, 180)
+
     alineado_y -= 4 * line_height
-     # Utilizar Paragraph para las líneas largas
-    styles = getSampleStyleSheet()
     styleN = styles["BodyText"]
     styleN.fontSize = 6
     c.setFont("Helvetica", 6)
-    c.line(30,177,580,177)
-    c.drawString(alineado_x, 170, f"ESTE DOCUMENTO ES UNA REPRESENTACIÓN IMPRESA DE UN CFDI v4.0")
-    
-    # Reducir el ancho de los párrafos
-    reduced_width = width * 0.7  # Ajusta este valor según sea necesario
+    c.line(30, 177, 580, 177)
+    c.drawString(alineado_x, 170, "ESTE DOCUMENTO ES UNA REPRESENTACIÓN IMPRESA DE UN CFDI v4.0")
 
-    sello_cfd_paragraph = Paragraph(f"Sello Digital del CFDI: {data['sello_cfd']}", styleN)
-    sello_cfd_paragraph.wrapOn(c,  reduced_width, line_height * 4)
+    reduced_width = width * 0.7
+
+    sello_cfd_paragraph = Paragraph(f"Sello Digital del CFDI: {sello_cfd}", styleN)
+    sello_cfd_paragraph.wrapOn(c, reduced_width, line_height * 4)
     sello_cfd_paragraph.drawOn(c, alineado_x, 130)
-    alineado_y -= line_height * 5
-    
-    sello_sat_paragraph = Paragraph(f"Sello del SAT: {data['sello_sat']}", styleN)
-    sello_sat_paragraph.wrapOn(c,  reduced_width, line_height * 4)
-    sello_sat_paragraph.drawOn(c, alineado_x, 90)
-    alineado_y -= line_height * 3
-    c.drawString(alineado_x, 40, f"No. serie CSD SAT {data['no_certificadoSAT']}")
 
-    sello_cfd_paragraph = Paragraph(f"Cadena Original del complemento de certificación digital del SAT: {data['cadena_original']}", styleN)
-    sello_cfd_paragraph.wrapOn(c,  reduced_width, line_height * 4)
-    sello_cfd_paragraph.drawOn(c, alineado_x, 50)
-    alineado_y -= line_height * 5
-    
-   
+    sello_sat_paragraph = Paragraph(f"Sello del SAT: {data.get('sello_sat') or ''}", styleN)
+    sello_sat_paragraph.wrapOn(c, reduced_width, line_height * 4)
+    sello_sat_paragraph.drawOn(c, alineado_x, 90)
+
+    c.drawString(alineado_x, 40, f"No. serie CSD SAT {data.get('no_certificadoSAT') or ''}")
+
+    cadena_paragraph = Paragraph(
+        f"Cadena Original del complemento de certificación digital del SAT: {data.get('cadena_original') or ''}",
+        styleN,
+    )
+    cadena_paragraph.wrapOn(c, reduced_width, line_height * 4)
+    cadena_paragraph.drawOn(c, alineado_x, 50)
 
     c.showPage()
     c.save()
-
     buffer.seek(0)
     return buffer
-
 
 def cfdi_pdf_pago(factura):
     data = preparar_datos_pdf_pago(factura)
