@@ -7470,15 +7470,15 @@ def cfdi_compras(request, pk):
     # buffer.seek(0)
     # return buffer
 
-def generar_cfdi(request, pk):
-    #
-    buffer = cfdi_compras(None, pk)
-    # Crear la respuesta HTTP con el PDF
-    factura = Facturas.objects.get(id=pk)
-    folio_fiscal = factura.emisor.get('uuid', f'factura_{factura.id}')
-    return HttpResponse(buffer, content_type='application/pdf', headers={
-        'Content-Disposition': f'attachment; filename="{folio_fiscal}.pdf"'
-    })
+# def generar_cfdi(request, pk):
+#     #
+#     buffer = cfdi_compras(None, pk)
+#     # Crear la respuesta HTTP con el PDF
+#     factura = Facturas.objects.get(id=pk)
+#     folio_fiscal = factura.emisor.get('uuid', f'factura_{factura.id}')
+#     return HttpResponse(buffer, content_type='application/pdf', headers={
+#         'Content-Disposition': f'attachment; filename="{folio_fiscal}.pdf"'
+#     })
     # Crear la respuesta HTTP con el PDF
     #folio_fiscal = data['uuid']
 def crear_pdf_cfdi_buffer(factura):
@@ -8655,4 +8655,467 @@ def ver_complemento_pdf(request, pk):
     response['Content-Disposition'] = (
         f'inline; filename="complemento_{complemento.id}.pdf"'
     )
+    return response
+
+
+
+
+
+
+def _cfdi_dec(valor, default='0'):
+    if isinstance(valor, Decimal):
+        return valor
+    try:
+        if valor is None or str(valor).strip().upper() in {'', 'N/A', 'NA', 'NONE'}:
+            return Decimal(default)
+        return Decimal(str(valor))
+    except (InvalidOperation, TypeError, ValueError):
+        return Decimal(default)
+
+
+def _cfdi_fmt4(valor):
+    return f"{_cfdi_dec(valor):,.2f}"
+
+
+def _cfdi_tag(elem):
+    return elem.tag.split('}')[-1]
+
+
+def _cfdi_find(parent, nombre):
+    if parent is None:
+        return None
+    for hijo in parent.iter():
+        if _cfdi_tag(hijo) == nombre:
+            return hijo
+    return None
+
+
+def _cfdi_child(parent, nombre):
+    if parent is None:
+        return None
+    for hijo in parent:
+        if _cfdi_tag(hijo) == nombre:
+            return hijo
+    return None
+
+
+def _cfdi_leer_xml_bytes(archivo_xml):
+    if archivo_xml is None:
+        raise ValueError('La factura no tiene un archivo XML asociado.')
+
+    if hasattr(archivo_xml, 'open'):
+        try:
+            archivo_xml.open('rb')
+            contenido = archivo_xml.read()
+        finally:
+            try:
+                archivo_xml.close()
+            except Exception:
+                pass
+        return contenido
+
+    if hasattr(archivo_xml, 'read'):
+        try:
+            archivo_xml.seek(0)
+        except Exception:
+            pass
+        return archivo_xml.read()
+
+    with open(str(archivo_xml), 'rb') as f:
+        return f.read()
+
+
+def _cfdi_obtener_archivo_xml(factura):
+    for attr in ('factura_xml', 'archivo_xml', 'xml'):
+        archivo = getattr(factura, attr, None)
+        if archivo:
+            return archivo
+
+    cfdi = getattr(factura, 'cfdi_boveda_compra', None)
+    if cfdi and getattr(cfdi, 'archivo_xml', None):
+        return cfdi.archivo_xml
+
+    raise ValueError('La factura no tiene un XML almacenado (factura_xml).')
+
+
+def preparar_datos_pdf_tesoreria(factura):
+    archivo_xml = _cfdi_obtener_archivo_xml(factura)
+    contenido = _cfdi_leer_xml_bytes(archivo_xml)
+
+    try:
+        raiz = ET.fromstring(contenido)
+    except Exception as error:
+        raise ValueError(f'No fue posible leer el XML: {error}')
+
+    # --- Conceptos ---
+    conceptos_xml = _cfdi_child(raiz, 'Conceptos')
+    resultados = []
+
+    if conceptos_xml is not None:
+        for concepto in conceptos_xml:
+            if _cfdi_tag(concepto) != 'Concepto':
+                continue
+
+            impuestos_concepto = _cfdi_child(concepto, 'Impuestos')
+            traslados = _cfdi_child(impuestos_concepto, 'Traslados')
+
+            importe_impuesto = Decimal('0')
+            tasas = []
+            es_exento = False
+
+            if traslados is not None:
+                for traslado in traslados:
+                    if _cfdi_tag(traslado) != 'Traslado':
+                        continue
+                    tipo_factor = (traslado.get('TipoFactor') or '').upper()
+                    if tipo_factor == 'EXENTO':
+                        es_exento = True
+                        continue
+                    importe_impuesto += _cfdi_dec(traslado.get('Importe'))
+                    tasa = traslado.get('TasaOCuota')
+                    if tasa:
+                        tasas.append(tasa)
+
+            if es_exento and not tasas:
+                tasa_cuota = 'EXENTO'
+            elif tasas:
+                tasa_cuota = ', '.join(tasas)
+            else:
+                tasa_cuota = '0'
+
+            resultados.append({
+                'descripcion': concepto.get('Descripcion') or '',
+                'cantidad': concepto.get('Cantidad') or '0',
+                'precio': concepto.get('ValorUnitario') or '0',
+                'importe': concepto.get('Importe') or '0',
+                'unidad': concepto.get('Unidad') or concepto.get('ClaveUnidad') or '',
+                'clave': concepto.get('ClaveProdServ') or '',
+                'impuesto': str(importe_impuesto),
+                'tasa_cuota': tasa_cuota,
+            })
+
+    # --- Impuestos y retenciones ---
+    impuestos_xml = _cfdi_child(raiz, 'Impuestos')
+    retenciones_xml = _cfdi_child(impuestos_xml, 'Retenciones')
+
+    iva_retenido = Decimal('0')
+    isr_retenido = Decimal('0')
+
+    if retenciones_xml is not None:
+        for retencion in retenciones_xml:
+            if _cfdi_tag(retencion) != 'Retencion':
+                continue
+            tipo_impuesto = retencion.get('Impuesto')
+            importe_retencion = _cfdi_dec(retencion.get('Importe'))
+            if tipo_impuesto == '001':      # ISR
+                isr_retenido += importe_retencion
+            elif tipo_impuesto == '002':    # IVA
+                iva_retenido += importe_retencion
+
+    imp_trasladados_total = Decimal('0')
+    if impuestos_xml is not None:
+        imp_trasladados_total = _cfdi_dec(impuestos_xml.get('TotalImpuestosTrasladados'))
+        if imp_trasladados_total == 0:
+            imp_trasladados_total = sum(
+                (_cfdi_dec(r['impuesto']) for r in resultados),
+                Decimal('0')
+            )
+
+    # --- Emisor / Receptor ---
+    emisor = _cfdi_child(raiz, 'Emisor')
+    receptor = _cfdi_child(raiz, 'Receptor')
+
+    # --- Timbre ---
+    timbre = _cfdi_find(raiz, 'TimbreFiscalDigital')
+    sello_cfd = ''
+    sello_sat = ''
+    certificado_sat = ''
+    uuid = ''
+    fecha_timbrado = ''
+
+    if timbre is not None:
+        sello_cfd = timbre.get('SelloCFD') or ''
+        sello_sat = timbre.get('SelloSAT') or ''
+        certificado_sat = timbre.get('NoCertificadoSAT') or ''
+        uuid = timbre.get('UUID') or ''
+        fecha_timbrado = timbre.get('FechaTimbrado') or ''
+
+    return {
+        'uuid': uuid or getattr(factura, 'uuid', '') or '',
+        'folio': raiz.get('Folio') or getattr(factura, 'folio', '') or 'N/A',
+        'rfc_emisor': (emisor.get('Rfc') or '') if emisor is not None else (getattr(factura, 'rfc_emisor', '') or ''),
+        'nombre_emisor': (emisor.get('Nombre') or '') if emisor is not None else '',
+        'regimen_fiscal_emisor': (emisor.get('RegimenFiscal') or '') if emisor is not None else '',
+        'rfc_receptor': (receptor.get('Rfc') or '') if receptor is not None else '',
+        'nombre_receptor': (receptor.get('Nombre') or '') if receptor is not None else '',
+        'regimen_fiscal_receptor': (receptor.get('RegimenFiscalReceptor') or '') if receptor is not None else '',
+        'codigo_postal': (receptor.get('DomicilioFiscalReceptor') or '') if receptor is not None else '',
+        'uso_cfdi': (receptor.get('UsoCFDI') or '') if receptor is not None else '',
+        'subtotal': _cfdi_dec(raiz.get('SubTotal')),
+        'impuestos': imp_trasladados_total,
+        'total': _cfdi_dec(raiz.get('Total')),
+        'moneda': raiz.get('Moneda') or '',
+        'forma_pago': raiz.get('FormaPago') or '',
+        'metodo_pago': raiz.get('MetodoPago') or '',
+        'lugar_expedicion': raiz.get('LugarExpedicion') or '',
+        'fecha': raiz.get('Fecha') or '',
+        'fecha_timbrado': fecha_timbrado,
+        'resultados': resultados,
+        'iva_retenido': iva_retenido,
+        'isr_retenido': isr_retenido,
+        'sello_cfd': sello_cfd or raiz.get('Sello') or '',
+        'sello_sat': sello_sat,
+        'no_certificado': raiz.get('NoCertificado') or '',
+        'no_certificadoSAT': certificado_sat,
+        'cadena_original': '',
+    }
+
+
+def cfdi_pdf(factura):
+    data = preparar_datos_pdf_tesoreria(factura)
+
+    prussian_blue = Color(0.0859375, 0.1953125, 0.30859375)
+    buffer = io.BytesIO()
+    c = canvas.Canvas(buffer, pagesize=letter)
+    width, height = letter
+
+    total_dec = _cfdi_dec(data.get('total'))
+    subtotal_dec = _cfdi_dec(data.get('subtotal'))
+    impuestos_dec = _cfdi_dec(data.get('impuestos'))
+    iva_retenido = _cfdi_dec(data.get('iva_retenido'))
+    isr_retenido = _cfdi_dec(data.get('isr_retenido'))
+
+    uuid = str(data.get('uuid') or '')
+    rfc_emisor = str(data.get('rfc_emisor') or '')
+    rfc_receptor = str(data.get('rfc_receptor') or '')
+    sello_cfd = str(data.get('sello_cfd') or '')
+
+    # QR
+    qr_data = (
+        "https://verificacfdi.facturaelectronica.sat.gob.mx/default.aspx"
+        f"?id={uuid}&re={rfc_emisor}&rr={rfc_receptor}"
+        f"&tt={total_dec:.4f}&fe={sello_cfd[-8:]}"
+    )
+    qr_img = qrcode.make(qr_data)
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as temp_file:
+        qr_img.save(temp_file)
+        temp_file.seek(0)
+        c.drawImage(temp_file.name, 500, height - 700, 2.75 * cm, 2.75 * cm)
+
+    c.setFillColor(prussian_blue)
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(30, height - 40, "FACTURA GENERADA POR SAVIA 2.0")
+
+    c.setFillColor(black)
+    c.setFont("Helvetica-Bold", 12)
+    c.drawString(30, height - 80, "Datos del Emisor:")
+
+    c.setFont("Helvetica", 8)
+    x = 30
+    y = height - 100
+    y2 = y
+    lh = 12
+
+    c.drawString(x, y, f"Folio: {data.get('folio') or ''}"); y -= lh
+    c.drawString(x, y, f"RFC: {rfc_emisor}"); y -= lh
+    c.drawString(x, y, f"Nombre: {data.get('nombre_emisor') or ''}"); y -= lh
+    c.drawString(x, y, f"Régimen Fiscal: {data.get('regimen_fiscal_emisor') or ''}"); y -= lh
+    c.drawString(x, y, f"Lugar de Expedición: {data.get('lugar_expedicion') or ''}"); y -= lh
+    c.drawString(x, y, f"Fecha y hora de expedición: {data.get('fecha') or ''}"); y -= lh
+    c.drawString(x, y, f"Moneda: {data.get('moneda') or ''}"); y -= lh
+    c.drawString(x, y, f"Forma de Pago: {data.get('forma_pago') or ''}")
+
+    c.setFont("Helvetica-Bold", 12)
+    c.drawString(x + 350, height - 80, "Datos del Receptor:")
+
+    c.setFont("Helvetica", 8)
+    c.drawString(x + 350, y2, f"RFC: {rfc_receptor}"); y2 -= lh
+    c.drawString(x + 350, y2, f"Nombre: {data.get('nombre_receptor') or ''}"); y2 -= lh
+    c.drawString(x + 350, y2, f"Régimen Fiscal: {data.get('regimen_fiscal_receptor') or ''}"); y2 -= lh
+    c.drawString(x + 350, y2, f"C.P.: {data.get('codigo_postal') or ''}"); y2 -= lh
+    c.drawString(x + 350, y2, f"Uso del CFDI: {data.get('uso_cfdi') or ''}")
+
+    y -= 2 * lh
+    styles = getSampleStyleSheet()
+    custom_style = ParagraphStyle(
+        'CustomStyle',
+        parent=styles['Normal'],
+        fontSize=6,
+        leading=7,
+        wordWrap='CJK',
+    )
+
+    # 8 columnas
+    table_data = [["CANT", "CLAVE", "CONCEPTO", "U DE M", "P.U.", "IMPORTE", "IMPUESTO", "TIPO TASA"]]
+
+    for item in (data.get('resultados') or []):
+        descripcion = str(item.get('descripcion') or '')
+        cantidad = _cfdi_dec(item.get('cantidad'))
+        unidad = str(item.get('unidad') or '')
+        valor_unitario = _cfdi_dec(item.get('precio'))
+        importe = _cfdi_dec(item.get('importe'))
+        impuesto = _cfdi_dec(item.get('impuesto'))
+        clave = str(item.get('clave') or '')
+
+        tasa_raw = str(item.get('tasa_cuota') or '').strip().upper()
+        if tasa_raw == 'EXENTO':
+            tasa_texto = 'Exento'
+        elif tasa_raw in {'', '0', 'N/A', 'NA', 'NONE'}:
+            tasa_texto = '0.0000'
+        else:
+            partes = [p.strip() for p in tasa_raw.split(',') if p.strip()]
+            tasa_texto = ', '.join(_cfdi_fmt4(p) for p in partes)
+
+        table_data.append([
+            f"{cantidad:.4f}",             # 1.00 -> 1.0000
+            clave,
+            Paragraph(descripcion, custom_style),
+            Paragraph(unidad, custom_style),
+            _cfdi_fmt4(valor_unitario),    
+            _cfdi_fmt4(importe),           
+            _cfdi_fmt4(impuesto),          
+            tasa_texto,                    
+        ])
+
+    table = Table(
+        table_data,
+        colWidths=[1.2 * cm, 1.6 * cm, 7.8 * cm, 1.4 * cm, 1.8 * cm, 1.8 * cm, 1.6 * cm, 1.4 * cm],
+    )
+    table.setStyle(TableStyle([
+        ('INNERGRID', (0, 0), (-1, -1), 0.25, colors.black),
+        ('BOX', (0, 0), (-1, -1), 0.25, colors.black),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+        ('FONTSIZE', (0, 0), (-1, 0), 6),
+        ('BACKGROUND', (0, 0), (-1, 0), prussian_blue),
+        ('TEXTCOLOR', (0, 1), (-1, -1), colors.black),
+        ('FONTSIZE', (0, 1), (-1, -1), 7),
+    ]))
+
+    table.wrapOn(c, width, height)
+    table.drawOn(c, x, y - len(table_data) * lh)
+    y -= len(table_data) * lh + 2 * lh
+
+    # Totales
+    c.setFont("Helvetica", 10)
+    y -= lh
+    y -= 2 * lh
+    c.drawString(x, y, "Importe con Letra:")
+    try:
+        total_letras = num2words(total_dec, lang='es', to='currency', currency='MXN')
+    except Exception:
+        total_letras = str(total_dec)
+    c.drawString(x, y - 10, total_letras)
+
+    c.setFillColor(prussian_blue)
+    c.rect(x + 390, y - 50, 110, 62, fill=True, stroke=False)
+
+    c.setFillColor(white)
+    c.drawRightString(x + 500, y, "Subtotal:")
+    c.setFillColor(black)
+    c.drawRightString(x + 555, y, _cfdi_fmt4(subtotal_dec))
+    y -= lh
+
+    c.setFillColor(white)
+    c.drawRightString(x + 500, y, "Impuestos trasladados:")
+    c.setFillColor(black)
+    c.drawRightString(x + 555, y, _cfdi_fmt4(impuestos_dec))
+    y -= lh
+
+    if iva_retenido > 0:
+        c.setFillColor(white)
+        c.drawRightString(x + 500, y, "IVA retenido:")
+        c.setFillColor(black)
+        c.drawRightString(x + 555, y, _cfdi_fmt4(iva_retenido))
+        y -= lh
+
+    if isr_retenido > 0:
+        c.setFillColor(white)
+        c.drawRightString(x + 500, y, "ISR retenido:")
+        c.setFillColor(black)
+        c.drawRightString(x + 555, y, _cfdi_fmt4(isr_retenido))
+        y -= lh
+
+    c.setFillColor(white)
+    c.drawRightString(x + 500, y, "Total:")
+    c.setFillColor(black)
+    c.drawRightString(x + 555, y, _cfdi_fmt4(total_dec))
+
+    # Todo a str() para evitar TypeError con datetime/None en ReportLab
+    otros_detalles = [
+        ["Folio Fiscal", "Fecha y Hora de Certificación", "No. Certificado Digital", "Método de Pago"],
+        [
+            str(data.get('uuid') or ''),
+            str(data.get('fecha_timbrado') or ''),
+            str(data.get('no_certificado') or ''),
+            str(data.get('metodo_pago') or ''),
+        ],
+    ]
+    detalles_table = Table(otros_detalles, colWidths=[5 * cm, 5 * cm, 4.5 * cm, 4.5 * cm])
+    detalles_table.setStyle(TableStyle([
+        ('INNERGRID', (0, 0), (-1, -1), 0.25, colors.black),
+        ('BOX', (0, 0), (-1, -1), 0.25, colors.black),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('BACKGROUND', (0, 0), (-1, 0), prussian_blue),
+        ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+        ('FONTSIZE', (0, 0), (-1, 0), 8),
+        ('TEXTCOLOR', (0, 1), (-1, -1), colors.black),
+        ('FONTSIZE', (0, 1), (-1, -1), 6),
+    ]))
+    detalles_table.wrapOn(c, width, height)
+    detalles_table.drawOn(c, x, 180)
+
+    styleN = styles["BodyText"]
+    styleN.fontSize = 6
+    c.setFont("Helvetica", 6)
+    c.line(30, 177, 580, 177)
+    c.drawString(x, 170, "ESTE DOCUMENTO ES UNA REPRESENTACIÓN IMPRESA DE UN CFDI v4.0")
+
+    reduced_width = width * 0.7
+
+    p_sello = Paragraph(f"Sello Digital del CFDI: {sello_cfd}", styleN)
+    p_sello.wrapOn(c, reduced_width, lh * 4)
+    p_sello.drawOn(c, x, 130)
+
+    p_sat = Paragraph(f"Sello del SAT: {data.get('sello_sat') or ''}", styleN)
+    p_sat.wrapOn(c, reduced_width, lh * 4)
+    p_sat.drawOn(c, x, 90)
+
+    c.drawString(x, 40, f"No. serie CSD SAT {data.get('no_certificadoSAT') or ''}")
+
+    p_cad = Paragraph(
+        f"Cadena Original del complemento de certificación digital del SAT: {data.get('cadena_original') or ''}",
+        styleN,
+    )
+    p_cad.wrapOn(c, reduced_width, lh * 4)
+    p_cad.drawOn(c, x, 50)
+
+    c.showPage()
+    c.save()
+    buffer.seek(0)
+    return buffer
+
+
+@perfil_seleccionado_required
+def generar_cfdi(request, pk):
+
+    factura = Facturas.objects.filter(id=pk).first()
+    if not factura:
+        from boveda_xml.models import CFDI
+        factura = CFDI.objects.filter(id=pk).first()
+    if not factura:
+        return HttpResponse('No se encontró la factura solicitada.', status=404)
+
+    try:
+        buffer = cfdi_pdf(factura)
+    except (ValueError, ErrorDatosPDF) as error:
+        return HttpResponse(str(error), status=400)
+    except Exception as error:
+        logging.exception("Error generando representación CFDI pk=%s", pk)
+        return HttpResponse(f"Error al generar la representación: {error}", status=400)
+
+    uuid = getattr(factura, 'uuid', '') or f'factura_{pk}'
+    response = FileResponse(buffer, content_type='application/pdf')
+    response['Content-Disposition'] = f'inline; filename="{uuid}.pdf"'
     return response
