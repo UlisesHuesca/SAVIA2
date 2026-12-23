@@ -3002,17 +3002,29 @@ def render_pdf_gasto(pk):
 
     def pagina(c, documento):
         c.saveState()
-        if logo_path:
-            c.drawImage(logo_path, 24, 722, width=logo_width, height=logo_height,
-                        preserveAspectRatio=True, mask="auto")
-        c.setFillColor(color_principal)
-        c.setFont("Helvetica-Bold", 15)
-        c.drawString(126, 751, "Comprobación de Gastos")
+        # Encabezado de control documental del formato oficial.
+        c.setFillColor(colors.black)
         c.setFont("Helvetica", 8)
-        c.drawString(126, 735, "Preparado por SUP. ADMON    /    Aprobación SUB ADM    /    N5    /    Rev. 000    /    01/2024")
-        c.setFillColor(color_folio)
-        c.setFont("Helvetica-Bold", 12)
-        c.drawRightString(588, 751, f"Folio {gasto.folio}")
+        c.drawString(420, 760, "Preparado por:")
+        c.drawString(420, 750, "SUP. ADMON")
+        c.drawString(520, 760, "Aprobación")
+        c.drawString(520, 750, "SUB ADM")
+        c.drawString(150, 740, "Número de documento")
+        c.drawString(245, 740, "Clasificación del documento")
+        c.drawString(355, 740, "Nivel del documento")
+        c.drawString(380, 730, "N5")
+        c.drawString(440, 740, "Revisión No.")
+        c.drawString(452, 730, "000")
+        c.drawString(510, 740, "Fecha de Emisión")
+        c.drawString(525, 730, "01/2024")
+        c.setFillColor(color_principal)
+        c.rect(150, 750, 250, 20, fill=True, stroke=False)
+        c.setFillColor(colors.white)
+        c.setFont("Helvetica-Bold", 14)
+        c.drawCentredString(280, 755, "Comprobación de Gastos")
+        if logo_path:
+            c.drawImage(logo_path, 45, 730, width=logo_width, height=logo_height,
+                        preserveAspectRatio=True, mask="auto")
         c.setFillColor(color_principal)
         c.rect(24, 21, ancho, 32, fill=True, stroke=False)
         c.setFillColor(colors.white)
@@ -3038,7 +3050,7 @@ def render_pdf_gasto(pk):
     ]
     detalles = [[texto(k, True), v or "Sin registro", texto(k2, True), (v2 or "Sin registro") if k2 else ""]
                 for k, v, k2, v2 in datos]
-    historia = [tabla(["Detalles", "", "", ""], detalles, [65, 205, 72, 222]), Spacer(1, 12)]
+    historia = [tabla(["Detalles", "", "", f"FOLIO: {gasto.folio}"], detalles, [65, 205, 72, 222]), Spacer(1, 12)]
     partidas, proyectos = [], []
     productos = Articulo_Gasto.objects.filter(gasto=gasto, completo=True).select_related(
         "producto", "proyecto", "subproyecto").order_by("pk")
