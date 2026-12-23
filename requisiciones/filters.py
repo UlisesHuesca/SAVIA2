@@ -110,7 +110,7 @@ class EntradasFilter(django_filters.FilterSet):
         fields = ['producto','folio','codigo','nombre','proyecto','subproyecto','start_date','end_date','folio_solicitud','distrito']
 
     def my_custom_filter(self, queryset, name, value):
-        return queryset.filter(Q(articulo_comprado__producto__articulos__orden__staff__staff__first_name__icontains = value) | Q(articulo_comprado__producto__articulos__orden__staff__staff__last_name__icontains=value))
+        return queryset.filter(Q(articulo_comprado__producto__producto__articulos__orden__staff__staff__staff__first_name__icontains = value) | Q(articulo_comprado__producto__producto__articulos__orden__staff__staff__staff__last_name__icontains=value))
 
     def convertir_a_datetime(self, fecha):
         fecha_hora = datetime.combine(fecha, time.min)
