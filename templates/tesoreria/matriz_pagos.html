@@ -10,7 +10,64 @@
 <style>
     .sv-card-overflow-visible { 
         overflow: visible !important; 
-}
+    }
+    
+    .sv-input-group {
+        overflow: visible !important;
+        min-height: 52px;
+        align-items: stretch;
+    }
+
+    .sv-input-group > .input-group-text {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 42px;
+    }
+
+    .sv-input-group .form-floating {
+        position: relative;
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 52px;
+    }
+
+    .sv-input-group .form-floating > .form-control,
+    .sv-input-group .form-floating > .form-select {
+        height: 52px !important;
+        min-height: 52px !important;
+        padding: 1.25rem 0.75rem 0.3rem 0.75rem !important;
+        font-size: 0.9rem !important;
+        line-height: 1.25 !important;
+    }
+
+    .sv-input-group .form-floating > .form-select {
+        padding-right: 2rem !important;
+    }
+
+    .sv-input-group .form-floating > label {
+        padding: 0.8rem 0.75rem !important;
+        font-size: 0.88rem !important;
+        color: #6c757d;
+        opacity: 1 !important;
+        white-space: nowrap;
+    }
+
+    .sv-input-group .form-floating > .form-control:focus ~ label,
+    .sv-input-group .form-floating > .form-control:not(:placeholder-shown) ~ label,
+    .sv-input-group .form-floating > .form-select ~ label {
+        opacity: 0.85 !important;
+        transform: scale(0.76) translateY(-0.42rem) translateX(0.12rem) !important;
+        white-space: nowrap;
+    }
+
+    .sv-input-group .form-floating > .form-control::placeholder {
+        color: transparent !important;
+    }
+
+    .sv-input-group .form-floating > input[type="date"].form-control {
+        padding-right: 0.5rem !important;
+    }
 </style>
 <main class="sv-page sv-page-with-navbar" id="response-div">
     <header class="sv-page-header">
@@ -30,150 +87,143 @@
                 <h2 class="sv-card-title"><i class="fa-solid fa-filter"></i> Filtro de pagos</h2>
                 <p class="sv-card-subtitle">Localiza registros por folio, responsable, cuenta o periodo.</p>
             </div>
+            <div class="sv-card-body">
+                <form id="reporteForm" method="POST">
+                    {% csrf_token %}
+                    <button name="btnReporte" type="submit" class="sv-btn sv-btn-success" value="Reporte Excel" title="Reporte de Pagos">
+                        <i class="fa-solid fa-file-excel"></i> Generar Reporte Excel
+                    </button>
+                </form>
+            </div>
         </div>
         <div class="sv-card-body">
-            <form method="GET">
+            <form method="GET" id="filtroPagosForm">
                 <div class="sv-filter-grid sv-filter-grid-4">
+
                     <div class="input-group sv-input-group">
                         <span class="input-group-text"><i class="fa-solid fa-hashtag"></i></span>
-                        <div class="form-floating flex-grow-1">{{ myfilter.form.folio|add_class:"form-control"|append_attr:"placeholder=Folio" }}<label for="id_folio">Folio</label></div>
+                        <div class="form-floating flex-grow-1">
+                            {{ myfilter.form.folio|add_class:"form-control"|attr:"placeholder: " }}
+                            <label for="id_folio">Folio</label>
+                        </div>
                     </div>
+
                     <div class="input-group sv-input-group">
                         <span class="input-group-text"><i class="fa-solid fa-diagram-project"></i></span>
-                        <div class="form-floating flex-grow-1">{{ myfilter.form.proyecto|add_class:"form-control"|append_attr:"placeholder=Proyecto" }}<label for="id_proyecto">Proyecto</label></div>
+                        <div class="form-floating flex-grow-1">
+                            {{ myfilter.form.proyecto|add_class:"form-control"|attr:"placeholder: " }}
+                            <label for="id_proyecto">Proyecto</label>
+                        </div>
                     </div>
+
                     <div class="input-group sv-input-group">
                         <span class="input-group-text"><i class="fa-solid fa-layer-group"></i></span>
-                        <div class="form-floating flex-grow-1">{{ myfilter.form.tipo|add_class:"form-control"|append_attr:"placeholder=Tipo" }}<label for="id_tipo">Tipo</label></div>
+                        <div class="form-floating flex-grow-1">
+                            {{ myfilter.form.tipo|add_class:"form-select" }}
+                            <label for="id_tipo">Tipo</label>
+                        </div>
                     </div>
+
                     <div class="input-group sv-input-group">
                         <span class="input-group-text"><i class="fa-solid fa-file-invoice"></i></span>
-                        <div class="form-floating flex-grow-1">{{ myfilter.form.tiene_facturas|add_class:"form-control"|append_attr:"placeholder=Tiene Facturas" }}<label for="id_tiene_facturas">Tiene facturas</label></div>
+                        <div class="form-floating flex-grow-1">
+                            {{ myfilter.form.tiene_facturas|add_class:"form-select" }}
+                            <label for="id_tiene_facturas">Tiene facturas</label>
+                        </div>
                     </div>
+
                     <div class="input-group sv-input-group">
                         <span class="input-group-text"><i class="fa-solid fa-file-circle-check"></i></span>
-                        <div class="form-floating flex-grow-1">{{ myfilter.form.facturas_completas|add_class:"form-control"|append_attr:"placeholder=Facturas Completas" }}<label for="id_facturas_completas">Facturas completas</label></div>
+                        <div class="form-floating flex-grow-1">
+                            {{ myfilter.form.facturas_completas|add_class:"form-select" }}
+                            <label for="id_facturas_completas">Facturas completas</label>
+                        </div>
                     </div>
+
                     <div class="input-group sv-input-group">
                         <span class="input-group-text"><i class="fa-solid fa-user-group"></i></span>
-                        <div class="form-floating flex-grow-1">{{ myfilter.form.proveedor|add_class:"form-control"|append_attr:"placeholder=Proveedor/Colaborador" }}<label for="id_proveedor">Proveedor / colaborador</label></div>
+                        <div class="form-floating flex-grow-1">
+                            {{ myfilter.form.proveedor|add_class:"form-control"|attr:"placeholder: " }}
+                            <label for="id_proveedor">Proveedor / colaborador</label>
+                        </div>
                     </div>
+
                     <div class="input-group sv-input-group">
                         <span class="input-group-text"><i class="fa-solid fa-building-columns"></i></span>
-                        <div class="form-floating flex-grow-1">{{ myfilter.form.cuenta|add_class:"form-control"|append_attr:"placeholder=Cuenta" }}<label for="id_cuenta">Cuenta</label></div>
+                        <div class="form-floating flex-grow-1">
+                            {{ myfilter.form.cuenta|add_class:"form-select" }}
+                            <label for="id_cuenta">Cuenta</label>
+                        </div>
                     </div>
+
                     <div class="input-group sv-input-group">
                         <span class="input-group-text"><i class="fa-solid fa-location-dot"></i></span>
-                        <div class="form-floating flex-grow-1">{{ myfilter.form.distrito|add_class:"form-control"|append_attr:"placeholder=Distrito" }}<label for="id_distrito">Distrito</label></div>
+                        <div class="form-floating flex-grow-1">
+                            {{ myfilter.form.distrito|add_class:"form-select" }}
+                            <label for="id_distrito">Distrito</label>
+                        </div>
                     </div>
+
                     <div class="input-group sv-input-group">
                         <span class="input-group-text"><i class="fa-regular fa-calendar"></i></span>
-                        <div class="form-floating flex-grow-1">{% render_field myfilter.form.start_date type="date" class="form-control" %}<label for="id_start_date">Desde</label></div>
+                        <div class="form-floating flex-grow-1">
+                            {% render_field myfilter.form.start_date type="date" class="form-control" placeholder=" " %}
+                            <label for="id_start_date">Desde</label>
+                        </div>
                     </div>
+
                     <div class="input-group sv-input-group">
                         <span class="input-group-text"><i class="fa-regular fa-calendar-check"></i></span>
-                        <div class="form-floating flex-grow-1">{% render_field myfilter.form.end_date type="date" class="form-control" %}<label for="id_end_date">Hasta</label></div>
+                        <div class="form-floating flex-grow-1">
+                            {% render_field myfilter.form.end_date type="date" class="form-control" placeholder=" " %}
+                            <label for="id_end_date">Hasta</label>
+                        </div>
                     </div>
+
                     <div class="d-flex align-items-center">
-                        <button class="sv-btn sv-btn-primary" type="submit" value="Buscar"><i class="fa-solid fa-magnifying-glass"></i> Buscar</button>
+                        <button class="sv-btn sv-btn-primary" type="submit" value="Buscar">
+                            <i class="fa-solid fa-magnifying-glass"></i> Buscar
+                        </button>
                     </div>
                 </div>
             </form>
+            <div class="mt-3">
+                <form method="POST" id= "formFacturasXml" onsubmit="mostrarIndicadorCarga()">
+                    {% csrf_token %}
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="submit" name="btnDescargarFacturas" class="sv-btn sv-btn-primary" title="Descargar facturas del filtro actual">
+                            <i class="fa-solid fa-file-arrow-down"></i> Descargar facturas
+                        </button>
+                        <button name="btnReporteXML" type="submit" class="sv-btn sv-btn-success" value="Reporte Excel de XML" title="Generar reporte de XML del filtro actual">
+                            <i class="fa-solid fa-file-excel"></i> Reporte XML
+                        </button>
+                    </div>
+                    <small class="text-muted d-block mt-2">
+                        <i class="fa-solid fa-circle-info"></i> Se aplica el filtro de la parte superior.
+                    </small>
+                </form>
+            </div>
         </div>
     </section>
-
-    <div class="row g-3 mb-3">
-        <div class="col-12 col-xl-3">
-            <section class="sv-card h-100">
-                <div class="sv-card-header">
-                    <h2 class="sv-card-title"><i class="fa-solid fa-chart-line"></i> Reporte de pagos</h2>
-                </div>
-                <div class="sv-card-body">
-                    <form id="reporteForm" method="POST">
-                        {% csrf_token %}
-                        <button name="btnReporte" type="submit" class="sv-btn sv-btn-success" value="Reporte Excel" title="Reporte de Pagos">
-                            <i class="fa-solid fa-file-excel"></i> Generar Excel
-                        </button>
-                    </form>
-                </div>
-            </section>
-        </div>
-
-        <div class="col-12 col-xl-9">
-            <section class="sv-card h-100">
-                <div class="sv-card-header">
-                    <div>
-                        <h2 class="sv-card-title"><i class="fa-solid fa-file-arrow-down"></i> Facturas y XML</h2>
-                        <p class="sv-card-subtitle">Descarga documentos o genera el concentrado XML.</p>
-                    </div>
-                </div>
-                <div class="sv-card-body">
-                    <form method="POST" onsubmit="mostrarIndicadorCarga()">
-                        {% csrf_token %}
-                        <div class="sv-filter-grid sv-filter-grid-4">
-                            <div class="input-group sv-input-group">
-                                <span class="input-group-text"><i class="fa-regular fa-calendar"></i></span>
-                                <div class="form-floating flex-grow-1"><input type="date" id="fecha_inicio" name="fecha_inicio" class="form-control"><label for="fecha_inicio">Desde</label></div>
-                            </div>
-                            <div class="input-group sv-input-group">
-                                <span class="input-group-text"><i class="fa-regular fa-calendar-check"></i></span>
-                                <div class="form-floating flex-grow-1"><input type="date" id="fecha_fin" name="fecha_fin" class="form-control"><label for="fecha_fin">Hasta</label></div>
-                            </div>
-                            <div class="input-group sv-input-group">
-                                <span class="input-group-text"><i class="fa-solid fa-hashtag"></i></span>
-                                <div class="form-floating flex-grow-1"><input id="folio" name="folio" class="form-control" placeholder="Folio"><label for="folio">Folio</label></div>
-                            </div>
-                            {% if usuario.distritos.nombre == "MATRIZ" and usuario.tipo.nombre != "Tesoreria_Documentos" %}
-                            <div class="input-group sv-input-group">
-                                <span class="input-group-text"><i class="fa-solid fa-location-dot"></i></span>
-                                <div class="form-floating flex-grow-1">
-                                    <select id="distrito" name="distrito" class="form-select">
-                                        <option value="">Todos</option>
-                                        {% for distrito in distritos %}<option value="{{ distrito.id }}">{{ distrito.nombre }}</option>{% endfor %}
-                                    </select>
-                                    <label for="distrito">Distrito</label>
-                                </div>
-                            </div>
-                            <div class="input-group sv-input-group">
-                                <span class="input-group-text"><i class="fa-solid fa-user-tie"></i></span>
-                                <div class="form-floating flex-grow-1">
-                                    <select id="tesorero" name="tesorero" class="form-select">
-                                        <option value="">Todos</option>
-                                        {% for tesorero in tesoreros %}<option value="{{ tesorero.id }}">{{ tesorero.staff.staff.first_name }} {{ tesorero.staff.staff.last_name }}</option>{% endfor %}
-                                    </select>
-                                    <label for="tesorero">Tesorero</label>
-                                </div>
-                            </div>
-                            {% endif %}
-                            <div class="input-group sv-input-group">
-                                <span class="input-group-text"><i class="fa-solid fa-folder-open"></i></span>
-                                <div class="form-floating flex-grow-1">
-                                    <select id="tipo_documento" name="tipo_documento" class="form-select">
-                                        <option value="">Todos</option><option value="gastos">Gastos</option><option value="compras">Compras</option><option value="viaticos">Viáticos</option>
-                                    </select>
-                                    <label for="tipo_documento">Tipo de documento</label>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="d-flex flex-wrap gap-2 mt-3">
-                            <button type="submit" name="btnDescargarFacturas" class="sv-btn sv-btn-primary" title="Descargar Facturas"><i class="fa-solid fa-file-arrow-down"></i> Descargar facturas</button>
-                            <button name="btnReporteXML" type="submit" class="sv-btn sv-btn-success" value="Reporte Excel de XML" title="Generar reporte de XML"><i class="fa-solid fa-file-excel"></i> Reporte XML</button>
-                        </div>
-                    </form>
-                </div>
-            </section>
-        </div>
-    </div>
 
     <script src="//cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     {% if messages %}
         {% for message in messages %}
         <script>
-            Swal.fire({
-                title: "{% if message.tags == 'error' %}Error{% else %}Excelente{% endif %}",
-                text: "{{ message|escapejs }}",
-                icon: "{% if message.tags == 'error' %}error{% else %}success{% endif %}"
-            });
+            (function() {
+                var tags = "{{ message.tags|escapejs }}";
+                var title = "Excelente";
+                var icon = "success";
+                if (tags.indexOf("error") !== -1) { title = "Error"; icon = "error"; }
+                else if (tags.indexOf("warning") !== -1) { title = "Atención"; icon = "warning"; }
+                else if (tags.indexOf("info") !== -1) { title = "Información"; icon = "info"; }
+
+                Swal.fire({
+                    title: title,
+                    html: "{{ message|linebreaksbr|escapejs }}",
+                    icon: icon
+                });
+            })();
         </script>
         {% endfor %}
     {% endif %}
@@ -698,6 +748,74 @@
 <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
 <script src="//cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
+
+function obtenerQueryFiltros() {
+    const filtroForm = document.getElementById('filtroPagosForm');
+    if (!filtroForm) return '';
+    const formData = new FormData(filtroForm);
+    const params = new URLSearchParams();
+    for (const [key, value] of formData.entries()) {
+        if (String(value).trim() !== '') {
+            params.append(key, value);
+        }
+    }
+    return params.toString();
+}
+
+function actualizarActionConFiltros(form) {
+    const qs = obtenerQueryFiltros();
+    const url = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+    form.setAttribute('action', url);
+}
+
+function validarFiltrosParaDescargarFacturas() {
+    const start = (document.getElementById('id_start_date')?.value || '').trim();
+    const end = (document.getElementById('id_end_date')?.value || '').trim();
+    const folio = (document.getElementById('id_folio')?.value || '').trim();
+
+    if (!(start && end) && !folio) {
+        Swal.fire({
+            title: 'Atención',
+            text: 'Para descargar las facturas primero debes ingresar un rango de fechas (Desde y Hasta) y/o un Folio. NOTA IMPORTANTE: Si el rango de fechas es demasiado amplio, el sistema puede no completar la descarga, por lo cual se recomienda como máximo un mes.',
+            icon: 'warning'
+        });
+        return false;
+    }
+    if (start && end && start > end) {
+        Swal.fire({
+            title: 'Atención',
+            text: 'La fecha inicial debe ser anterior o igual a la final.',
+            icon: 'warning'
+        });
+        return false;
+    }
+    return true;
+}
+
+function validarRangoFechasParaReporteXML() {
+    const start = (document.getElementById('id_start_date')?.value || '').trim();
+    const end = (document.getElementById('id_end_date')?.value || '').trim();
+
+    if (!(start && end)) {
+        Swal.fire({
+            title: 'Atención',
+            text: 'Para generar el reporte XML primero debes ingresar un rango de fechas (Desde y Hasta). NOTA IMPORTANTE: Si el rango de fechas es demasiado amplio, el sistema puede no completar el reporte, por lo cual se recomienda como máximo un mes.',
+            icon: 'warning'
+        });
+        return false;
+    }
+    if (start > end) {
+        Swal.fire({
+            title: 'Atención',
+            text: 'La fecha inicial debe ser anterior o igual a la final.',
+            icon: 'warning'
+        });
+        return false;
+    }
+    return true;
+}
+
+
 function agregarCampoOculto(formulario, nombre, valor, clase) {
     const campo = document.createElement('input');
     campo.type = 'hidden';
@@ -900,17 +1018,47 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     const reportForm = document.getElementById('reporteForm');
+    const formFacturasXml = document.getElementById('formFacturasXml');
     const startDateField = document.getElementById('id_start_date');
     const endDateField = document.getElementById('id_end_date');
+
     if (reportForm && startDateField && endDateField) {
         reportForm.addEventListener('submit', function (event) {
             if (!startDateField.value || !endDateField.value) {
                 event.preventDefault();
                 bootstrap.Modal.getOrCreateInstance(document.getElementById('customAlert')).show();
             } else {
+                actualizarActionConFiltros(reportForm);
                 mostrarIndicadorCarga();
             }
         });
+    }
+
+    if (formFacturasXml) {
+        const btnFacturas = formFacturasXml.querySelector('button[name="btnDescargarFacturas"]');
+        const btnXml = formFacturasXml.querySelector('button[name="btnReporteXML"]');
+
+        if (btnFacturas) {
+            btnFacturas.addEventListener('click', function (e) {
+                if (!validarFiltrosParaDescargarFacturas()) {
+                    e.preventDefault();
+                    ocultarIndicadorCarga();
+                    return;
+                }
+                actualizarActionConFiltros(formFacturasXml);
+            });
+        }
+
+        if (btnXml) {
+            btnXml.addEventListener('click', function (e) {
+                if (!validarRangoFechasParaReporteXML()) {
+                    e.preventDefault();
+                    ocultarIndicadorCarga();
+                    return;
+                }
+                actualizarActionConFiltros(formFacturasXml);
+            });
+        }
     }
 
     const columnDefaults = {
