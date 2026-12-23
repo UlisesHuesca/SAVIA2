@@ -134,6 +134,7 @@ def select_profile(request):
         try:
             profile = profiles.get(id=profile_id)
             request.session['selected_profile_id'] = profile.id
+            request.session.pop('ia_tabs', None)
             # **Cambiar idioma según el perfil seleccionado**
             if profile.distritos.nombre == "BRASIL":
                

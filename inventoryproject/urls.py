@@ -52,6 +52,7 @@ urlpatterns = [
     path('finanzas/', include('finanzas.urls')),
     path('rentabilidad/', include('rentabilidad.urls')),
     path('boveda-xml/', include('boveda_xml.urls')),
+    path('bi/', include('inteligencia.urls')),
 ] 
 
 #Utilizar para maniobrar con archivos en desarrollo

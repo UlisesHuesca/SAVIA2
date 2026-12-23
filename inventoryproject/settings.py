@@ -39,7 +39,15 @@ ALLOWED_HOSTS = ['grupovordcab.cloud','www.grupovordcab.cloud','localhost', '127
 
 # Application definition
 
+import os as ia_env
+
+SAVIA_IA_ENABLED = ia_env.getenv("SAVIA_IA_ENABLED") == "1"
+SAVIA_IA_KEY = ia_env.getenv("SAVIA_IA_KEY", "").strip()
+SAVIA_IA_MODEL = ia_env.getenv("SAVIA_IA_MODEL", "").strip()
+SAVIA_IA_PILOTO = ia_env.getenv("SAVIA_IA_PILOTO", "").split(",")
+
 INSTALLED_APPS = [
+    'inteligencia',
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -84,7 +92,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
-    'django.contrib.sessions.middleware.SessionMiddleware',
+    'inteligencia.autorizacion.Sesiones',
     'django.middleware.locale.LocaleMiddleware',
     #'django.contrib.staticfiles.middleware.StaticFilesMiddleware',
     'django.middleware.cache.UpdateCacheMiddleware',
@@ -383,7 +391,6 @@ FILE_UPLOAD_HANDLERS = [
 ]
 
 
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 
 LANGUAGE_SESSION_KEY = 'django_language'
 

@@ -1,0 +1,28 @@
+{
+  "type": "function",
+  "name": "consultar_frecuencia_materiales_savia",
+  "description": "Cuenta líneas de salida por material en el perfil activo. Fecha del vale AAAA-MM-DD, periodo de 1 a 31 días cerrados inclusive. Incluye empates. No mide consumo físico. Si falta el periodo o la métrica es ambigua, pide aclaración. Usa límite 10 por defecto.",
+  "strict": true,
+  "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "inicio",
+      "fin",
+      "limite"
+    ],
+    "properties": {
+      "inicio": {
+        "type": "string"
+      },
+      "fin": {
+        "type": "string"
+      },
+      "limite": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50
+      }
+    }
+  }
+}

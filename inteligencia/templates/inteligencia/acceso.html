@@ -1,0 +1,17 @@
+{% extends "partials/base.html" %}
+{% block title %}Acceso a SAVIA BI{% endblock %}
+{% block content %}
+<main class="container" style="max-width:620px;padding-top:calc(var(--sv-navbar-height,70px) + 3rem)">
+  <section class="bg-white rounded shadow-sm p-4">
+    <h1 class="h3">SAVIA BI</h1>
+    <p>{{ motivo }}</p>
+    {% if estado == 401 %}
+      <a class="btn btn-primary" href="{% url 'user-login' %}">Iniciar sesión</a>
+    {% elif estado == 403 %}
+      <a class="btn btn-primary" href="{% url 'select-profile' %}">Cambiar de perfil</a>
+    {% else %}
+      <a class="btn btn-primary" href="{% url 'ia:chat' %}">Reintentar</a>
+    {% endif %}
+  </section>
+</main>
+{% endblock %}

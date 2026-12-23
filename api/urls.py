@@ -4,7 +4,11 @@ from rest_framework.authtoken.views import obtain_auth_token
 
 
 
+from .frecuencia import FrecuenciaMateriales
+
+
 urlpatterns = [
+    path("v1/analisis-materiales/", FrecuenciaMateriales.as_view(), name="frecuencia_materiales"),
     path('productos_api', views.productos_api, name='productos-api'),
     path('inventario_api', views.inventario_api, name='inventario-api'),
     path('solicitudes_api', views.solicitudes_api, name ='solicitudes-api'),
@@ -29,7 +33,6 @@ urlpatterns = [
     path('perfiles_rh/', views.obtener_perfiles, name='perfiles_rh'),
     path('tabla_festivos/', views.tabla_festivos, name='tabla_festivos'),
     path('oc-pdf/<int:pk>/', views.descargar_pdf_oc, name='api-oc-pdf'),
-    path('chatbot/', views.chatbot_view, name='chatbot'),
     path('control-bancos/<int:pk>/', views.control_bancos_api, name='control_bancos_api'),
     path("reporte-solicitudes/resumen/", views.resumen_salidas_api, name="resumen_salidas_api"),
     path("reporte-solicitudes/", views.reporte_solicitudes_api, name="reporte_solicitudes_api"),
