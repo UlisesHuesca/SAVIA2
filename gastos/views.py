@@ -3000,13 +3000,17 @@ def render_pdf_gasto(pk):
             ("LINEBELOW", (0, -1), (-1, -1), .5, color_principal),
         ]))
 
+    preparado_por = "SUP. ADMON"
+    fecha_emision = "24/Oct/2018"
+    revision = "001"
+
     def pagina(c, documento):
         c.saveState()
         # Encabezado de control documental del formato oficial.
         c.setFillColor(colors.black)
         c.setFont("Helvetica", 8)
         c.drawString(420, 760, "Preparado por:")
-        c.drawString(420, 750, "SUP. ADMON")
+        c.drawString(420, 750, preparado_por)
         c.drawString(520, 760, "Aprobación")
         c.drawString(520, 750, "SUB ADM")
         c.drawString(150, 740, "Número de documento")
@@ -3014,9 +3018,9 @@ def render_pdf_gasto(pk):
         c.drawString(355, 740, "Nivel del documento")
         c.drawString(380, 730, "N5")
         c.drawString(440, 740, "Revisión No.")
-        c.drawString(452, 730, "000")
+        c.drawString(452, 730, revision)
         c.drawString(510, 740, "Fecha de Emisión")
-        c.drawString(525, 730, "01/2024")
+        c.drawCentredString(542, 730, fecha_emision)
         c.setFillColor(color_principal)
         c.rect(150, 750, 250, 20, fill=True, stroke=False)
         c.setFillColor(colors.white)
@@ -3031,8 +3035,8 @@ def render_pdf_gasto(pk):
         c.setFont("Helvetica", 7)
         for x, etiqueta, valor in [
             (68, "Clasificación", "Controlado"), (140, "Nivel", "N5"),
-            (233, "Preparado por", "SEOV-ALM-N4-01-01"), (333, "Aprobado", "SUB ADM"),
-            (418, "Fecha emisión", "24/Oct/2018"), (496, "Rev.", "001"),
+            (233, "Preparado por", preparado_por), (333, "Aprobado", "SUB ADM"),
+            (418, "Fecha de Emisión", fecha_emision), (496, "Rev.", revision),
             (553, "Página", str(documento.page)),
         ]:
             c.drawCentredString(x, 40, etiqueta)
@@ -3105,10 +3109,16 @@ def render_pdf_gasto(pk):
     firma = "Cancelado" if estado is False else "No autorizado aún"
     if estado and aprobador:
         firma = aprobador.staff.staff.get_full_name()
-    firmas = Table([[texto(solicitante), texto(firma)], [texto("Solicitado", True), texto("Aprobado por", True)]],
-                   colWidths=[220, 220], style=TableStyle([
-                       ("LINEABOVE", (0, 0), (-1, 0), .5, color_principal),
-                   ]))
+    nombre_firma = ParagraphStyle("NombreFirma", fontName="Helvetica", fontSize=8, leading=10, alignment=1)
+    etiqueta_firma = ParagraphStyle("EtiquetaFirma", parent=nombre_firma, fontName="Helvetica-Bold")
+    firmas = Table([
+        [Paragraph(escape(solicitante), nombre_firma), "", Paragraph(escape(firma), nombre_firma)],
+        [Paragraph("Solicitado por", etiqueta_firma), "", Paragraph("Aprobado por", etiqueta_firma)],
+    ], colWidths=[200, 40, 200], hAlign="CENTER", style=TableStyle([
+        ("LINEABOVE", (0, 0), (0, 0), .5, color_principal),
+        ("LINEABOVE", (2, 0), (2, 0), .5, color_principal),
+        ("VALIGN", (0, 0), (-1, 0), "BOTTOM"),
+    ]))
     historia.append(KeepTogether([totales, Spacer(1, 12), observaciones, Spacer(1, 38), firmas]))
     doc.build(historia, onFirstPage=pagina, onLaterPages=pagina)
     buf.seek(0)
