@@ -23,6 +23,7 @@ from compras.filters import CompraFilter
 from compras.views import attach_oc_pdf
 from dashboard.models import Inventario, Order, ArticulosparaSurtir, Activo, Estatus_Activo
 from requisiciones.models import Salidas, ArticulosRequisitados
+from requisiciones import saldos_surtimiento as ss
 from requisiciones.views import get_image_base64
 from .models import Entrada, EntradaArticulo, Reporte_Calidad, No_Conformidad, NC_Articulo, Tipo_Nc
 from .forms import EntradaArticuloForm, Reporte_CalidadForm, NoConformidadForm, NC_ArticuloForm, Cierre_NCForm
@@ -528,7 +529,9 @@ def articulos_entrada(request, pk):
                         cantidad_surtir = Decimal(producto_surtir.cantidad).quantize(Decimal('0.01'), rounding=ROUND_DOWN)
                         
                         # Determinamos la cantidad a surtir con min
-                        cantidad_a_surtir = min(cantidad_requisitar, cantidad_surtir) #Se elige el mínimo entre la cantidad_requistar y la cantidad a surtir
+                        cantidad_a_surtir = min(cantidad_requisitar, cantidad_surtir, ss.cantidad_pendiente(producto))
+                        if cantidad_a_surtir <= 0:
+                            continue
                         # Realizamos las actualizaciones
                         producto_surtir.cantidad -= cantidad_a_surtir
                         producto.cantidad += cantidad_a_surtir
@@ -909,7 +912,9 @@ def articulos_entrada_servicios(request, pk):
                         cantidad_surtir = Decimal(producto_surtir.cantidad).quantize(Decimal('0.01'), rounding=ROUND_DOWN)
                         
                         # Determinamos la cantidad a surtir con min
-                        cantidad_a_surtir = min(cantidad_requisitar, cantidad_surtir) #Se elige el mínimo entre la cantidad_requistar y la cantidad a surtir
+                        cantidad_a_surtir = min(cantidad_requisitar, cantidad_surtir, ss.cantidad_pendiente(producto))
+                        if cantidad_a_surtir <= 0:
+                            continue
                         # Realizamos las actualizaciones
                         producto_surtir.cantidad -= cantidad_a_surtir
                         producto.cantidad += cantidad_a_surtir
@@ -967,6 +972,7 @@ def evalua_entrada_completa(articulos_comprados, num_art_comprados, compra):
         compra.entrada_completa = True
     compra.save()  
 
+@transaction.atomic
 def update_entrada(request):
     data = json.loads(request.body)
     cantidad = decimal.Decimal(data["cantidad_ingresada"])
@@ -975,13 +981,11 @@ def update_entrada(request):
     pk = int(data["entrada_id"])
     #referencia = data["referencia"]
 
-    producto_comprado = ArticuloComprado.objects.get(id = producto_id)
+    entrada = Entrada.objects.select_for_update().get(id=pk, completo=False)
+    producto_comprado = ArticuloComprado.objects.select_for_update().get(id=producto_id, oc=entrada.oc)
     print('producto comprado:',producto_comprado)
-    entrada = Entrada.objects.get(id = pk, completo = False)
     aggregation = EntradaArticulo.objects.filter(
-        articulo_comprado = producto_comprado,
-        #entrada = entrada, 
-        entrada__completo = True
+        articulo_comprado=producto_comprado, entrada__cancelada=False,
     ).aggregate(
         suma_cantidad = Sum('cantidad'),                       #Suma de todos los artículos que han entrado
         suma_cantidad_por_surtir = Sum('cantidad_por_surtir') #Suma de todos los articulos que no se han despachado y que ya se les dio entrada
@@ -991,18 +995,33 @@ def update_entrada(request):
     pendientes_surtir = aggregation['suma_cantidad_por_surtir'] or 0
     #print(suma_cantidad)
     print('suma_cantidad:',suma_cantidad)
-    entrada_item, created = EntradaArticulo.objects.get_or_create(entrada = entrada, articulo_comprado = producto_comprado)
-    producto_inv = Inventario.objects.get(producto = producto_comprado.producto.producto.articulos.producto.producto, distrito = producto_comprado.oc.req.orden.distrito)
-
-    if entrada.oc.req.orden.tipo.tipo == 'resurtimiento': #si es resurtimiento
-        #Esto es solo el artículo original
-    
-        producto_surtir = ArticulosparaSurtir.objects.get(articulos = producto_comprado.producto.producto.articulos, surtir=False, articulos__orden__tipo__tipo = 'resurtimiento')
-        print('resurtimiento_producto_surtir:', producto_surtir)
+    producto_surtir = ArticulosparaSurtir.objects.select_for_update().get(
+        pk=producto_comprado.producto.producto_id)
+    if action == "add":
+        if not cantidad.is_finite() or not 0 < cantidad <= producto_comprado.cantidad - suma_cantidad:
+            return JsonResponse({"error": "Cantidad inválida o superior a la compra pendiente."}, status=409)
+        if EntradaArticulo.objects.filter(entrada=entrada, articulo_comprado=producto_comprado).exists():
+            return JsonResponse({"error": "La partida ya fue agregada a esta entrada."}, status=409)
+        if entrada.oc.req.orden.tipo.tipo == "normal":
+            pendiente = ss.cantidad_pendiente(producto_surtir)
+            material = producto_surtir.articulos.producto.producto
+            if material.critico and not material.servicio:
+                por_liberar = EntradaArticulo.objects.filter(
+                    articulo_comprado__producto__producto=producto_surtir,
+                    entrada__cancelada=False, liberado=False,
+                ).annotate(revisado=Coalesce(
+                    Sum("reporte_calidad__cantidad", filter=Q(reporte_calidad__completo=True)),
+                    Value(Decimal("0.00"))))
+                pendiente -= sum(max(0, item.cantidad - item.revisado) for item in por_liberar)
+            if cantidad > pendiente:
+                return JsonResponse({"error": "La recepción excede la demanda pendiente. Revisa apartados y requisición."}, status=409)
+        entrada_item = EntradaArticulo.objects.create(entrada=entrada, articulo_comprado=producto_comprado)
+    elif action == "remove":
+        entrada_item = EntradaArticulo.objects.get(entrada=entrada, articulo_comprado=producto_comprado)
     else:
-        #id= producto_comprado.producto.producto.id
-        producto_surtir = ArticulosparaSurtir.objects.get(id= producto_comprado.producto.producto.id)
-        print('producto_surtir:', producto_surtir)
+        return JsonResponse({"error": "Acción inválida."}, status=400)
+    producto_inv = Inventario.objects.select_for_update().get(
+        producto=producto_surtir.articulos.producto.producto, distrito=entrada.oc.req.orden.distrito)
     if producto_inv.producto.servicio == False:
         monto_inventario = producto_inv.cantidad * producto_inv.price + producto_inv.apartada() * producto_inv.price
         cantidad_inventario = producto_inv.cantidad + producto_inv.apartada()
@@ -1014,7 +1033,10 @@ def update_entrada(request):
         #if not entrada_item.cantidad:
       
         entrada_item.cantidad = cantidad
-        entrada_item.cantidad_por_surtir = cantidad
+        entrada_item.cantidad_por_surtir = (
+            0 if producto_inv.producto.servicio or producto_inv.producto.critico else cantidad)
+        entrada_item.agotado = producto_inv.producto.servicio
+        entrada_item.liberado = not producto_inv.producto.critico
         #entrada_item.referencia = referencia
         
         total_entradas_pendientes = pendientes_surtir + entrada_item.cantidad
@@ -1028,7 +1050,7 @@ def update_entrada(request):
             messages.error(request,f'La cantidad de entradas {total_entradas} es mayor que la cantidad comprada {producto_comprado.cantidad}')
         else:
             print('cantidad pendiente:',producto_comprado.cantidad_pendiente)
-            entrada_item.save(update_fields=['cantidad','cantidad_por_surtir'])
+            entrada_item.save(update_fields=['cantidad','cantidad_por_surtir','agotado','liberado'])
             #print(total_entradas)
             producto_comprado.cantidad_pendiente = producto_comprado.cantidad - total_entradas
             print('cantidad pendiente2:',producto_comprado.cantidad_pendiente)
@@ -1042,7 +1064,11 @@ def update_entrada(request):
 
                 producto_inv.price = precio_unit_promedio
 
-            if producto_inv.producto.critico == False:
+            if producto_inv.producto.servicio:
+                producto_surtir.cantidad_requisitar -= entrada_item.cantidad
+                producto_surtir.surtir = False
+                producto_surtir.save(update_fields=["cantidad_requisitar", "surtir"])
+            elif not producto_inv.producto.critico:
             ##########################################################InicioEvitar
                 #Esta parte determina el comportamiento de todos las solicitudes que se tienen que activar cuando la entrada es de resurtimiento
                 if entrada.oc.req.orden.tipo.tipo == 'resurtimiento':
@@ -1077,7 +1103,9 @@ def update_entrada(request):
             #cantidad_entradas = entradas_producto.cantidad - entradas_producto.cantidad_por_surtir
             messages.success(request,'Haz agregado exitosamente un producto')
             if producto_comprado.producto.producto.articulos.producto.producto.servicio == True:
-                salida, created = Salidas.objects.get_or_create(producto = producto_surtir, salida_firmada=True, cantidad = entrada_item.cantidad)
+                salida = Salidas.objects.create(producto=producto_surtir, salida_firmada=True,
+                    cantidad=entrada_item.cantidad, entrada=entrada_item.pk,
+                    precio=producto_comprado.precio_unitario)
                 salida.comentario = 'Esta salida es un  servicio por lo tanto no pasa por almacén y no existe registro de la salida del mismo'
                 producto_surtir.surtir = False
                 salida.save()
@@ -1100,7 +1128,15 @@ def update_entrada(request):
                 producto_inv.price = 0
             else:
                 producto_inv.price = monto_total/cantidad_inventario or 0
-        if producto_inv.producto.critico == False:
+        if producto_inv.producto.servicio:
+            salida = Salidas.objects.filter(producto=producto_surtir, entrada=entrada_item.pk, salida_firmada=True)
+            if salida.count() != 1:
+                return JsonResponse({"error": "La salida automática no está vinculada a esta entrada. Revisa el registro."}, status=409)
+            salida.delete()
+            producto_surtir.cantidad_requisitar += entrada_item.cantidad
+            producto_surtir.surtir = False
+            producto_surtir.save(update_fields=["cantidad_requisitar", "surtir"])
+        elif not producto_inv.producto.critico:
             #cantidad_total = cantidad_inventario - entrada_item.cantidad
             if entrada.oc.req.orden.tipo.tipo == 'resurtimiento':
                 producto_surtir.cantidad = producto_surtir.cantidad - entrada_item.cantidad
@@ -1121,7 +1157,7 @@ def update_entrada(request):
                 #producto_inv.cantidad_apartada = producto_inv.cantidad_apartada - entrada_item.cantidad
                 producto_surtir.cantidad_requisitar = producto_surtir.cantidad_requisitar + entrada_item.cantidad
                 producto_surtir.cantidad = producto_surtir.cantidad - entrada_item.cantidad
-                if producto_surtir == 0:
+                if producto_surtir.cantidad == 0:
                     producto_surtir.surtir = False
                     producto_surtir.precio = 0
                 producto_surtir.save()
@@ -1143,10 +1179,11 @@ def update_entrada(request):
     return JsonResponse(mensaje, safe=False)
     
 @perfil_seleccionado_required
+@transaction.atomic
 def reporte_calidad(request, pk):
     pk_perfil = request.session.get('selected_profile_id')
     perfil = Profile.objects.get(id = pk_perfil)
-    articulo_entrada = EntradaArticulo.objects.get(id = pk)
+    articulo_entrada = EntradaArticulo.objects.select_for_update().get(id=pk)
     form = Reporte_CalidadForm()
     # evidencias = Evidencia.objects.filter(oc = articulo_entrada.entrada.oc)
     evidencias = list(Evidencia.objects.filter(oc = articulo_entrada.entrada.oc))
@@ -1196,49 +1233,74 @@ def reporte_calidad(request, pk):
             return redirect('reporte_calidad', pk=pk)
             
         if 'reporte' in request.POST:
-            form = Reporte_CalidadForm(request.POST, request.FILES, instance = reporte_actual)
-            if decimal.Decimal(request.POST['cantidad']) <=  restantes_liberacion:
+            if articulo_entrada.liberado or not articulo_entrada.entrada.completo:
+                messages.warning(request, "La entrada ya fue liberada o todavía no se ha completado.")
+                return redirect("pendientes_calidad")
+            form = Reporte_CalidadForm(request.POST, request.FILES, instance=reporte_actual)
+            if 0 < decimal.Decimal(request.POST['cantidad']) <= restantes_liberacion:
                 if not request.POST['autorizado'] == None:
                     if form.is_valid():
                         item = form.save(commit=False)
                         item.articulo = articulo_entrada
                         item.reporte_date = date.today()
                         item.reporte_hora = datetime.now().time()
-                        producto_surtir = ArticulosparaSurtir.objects.get(articulos = articulo_entrada.articulo_comprado.producto.producto.articulos)
+                        producto_surtir = ArticulosparaSurtir.objects.select_for_update().get(
+                            pk=articulo_entrada.articulo_comprado.producto.producto_id)
                         articulos_restantes = articulo_entrada.cantidad - item.cantidad - sum_articulos_reportes
-                        if item.autorizado == True:
+                        es_servicio = producto_surtir.articulos.producto.producto.servicio
+                        es_normal = articulo_entrada.entrada.oc.req.orden.tipo.tipo == "normal"
+                        aprobados = calidad_producto.filter(autorizado=True).aggregate(total=Sum("cantidad"))["total"] or 0
+                        if item.autorizado:
+                            if es_servicio:
+                                # Ya existe una salida automática del servicio; calidad no crea existencias.
+                                articulo_entrada.cantidad_por_surtir = 0
+                                articulo_entrada.agotado = True
+                                producto_surtir.surtir = False
+                                producto_surtir.save(update_fields=["surtir"])
+                            else:
+                                if (es_normal and item.cantidad > ss.cantidad_pendiente(producto_surtir)):
+                                    messages.error(request, "La liberación excede la demanda pendiente. Concilia la solicitud.")
+                                    return redirect("reporte_calidad", pk=pk)
+                                articulo_entrada.cantidad_por_surtir = min(
+                                    articulo_entrada.cantidad_por_surtir or 0, aprobados) + item.cantidad
+                                articulo_entrada.agotado = False
+                                inventario = Inventario.objects.select_for_update().get(
+                                    pk=producto_surtir.articulos.producto_id)
+                                if not es_normal:
+                                    inventario.cantidad += item.cantidad
+                                else:
+                                    producto_surtir.cantidad += item.cantidad
+                                    producto_surtir.cantidad_requisitar -= item.cantidad
+                                    producto_surtir.surtir = producto_surtir.cantidad > 0
+                                    producto_surtir.save(update_fields=["cantidad", "cantidad_requisitar", "surtir"])
+                                inventario.cantidad_entradas += item.cantidad
+                                inventario.cantidad_apartada = inventario.apartada()
+                                inventario._change_reason = f"Liberación de calidad de entrada {articulo_entrada.pk}"
+                                inventario.save(update_fields=["cantidad", "cantidad_entradas", "cantidad_apartada"])
                             if articulos_restantes == 0:
                                 articulo_entrada.liberado = True
-                                articulo_entrada.cantidad_por_surtir = articulo_entrada.cantidad_por_surtir + item.cantidad
-                            #Lo estoy comentando porque según yo la cantidad ya está afectada en la cantidad en entró el sumarle sería afectarlo doble 
-                            #Ya hice la verificación  no hay doble afectación a item, lo que haría falta es si el item proviene de un resurtimiento
-                            if articulo_entrada.entrada.oc.req.orden.tipo.tipo == 'resurtimiento':
-                                inventario = Inventario.objects.get(producto = articulo_entrada.articulo_comprado.producto.producto.articulos.producto.producto, distrito = articulo_entrada.articulo_comprado.oc.req.orden.distrito)
-                                inventario.cantidad = inventario.cantidad + item.cantidad
-                                inventario.change_reason = 'Se modifica el inventario en view: reporte_calidad. Esto es una entrada para resurtimiento'
-                                inventario.cantidad_entradas = inventario.cantidad_entradas + item.cantidad
-                                inventario.save()
 
+                        if item.autorizado is False:
+                            if es_servicio:
+                                salida = Salidas.objects.filter(
+                                    producto=producto_surtir, entrada=articulo_entrada.pk, salida_firmada=True).first()
+                                if not salida or salida.cantidad < item.cantidad:
+                                    messages.error(request, "Revisa la salida automática vinculada antes de rechazar el servicio.")
+                                    return redirect("reporte_calidad", pk=pk)
+                                salida.cantidad -= item.cantidad
+                                salida.cancelada = salida.cantidad == 0
+                                salida.save(update_fields=["cantidad", "cancelada"])
+                                producto_surtir.cantidad_requisitar += item.cantidad
+                                producto_surtir.surtir = False
+                                producto_surtir.save(update_fields=["cantidad_requisitar", "surtir"])
+                                articulo_entrada.cantidad_por_surtir = 0
                             else:
-                                producto_surtir.cantidad = producto_surtir.cantidad + item.cantidad
-                                producto_surtir.surtir = True
-                                producto_surtir.save()
-                                producto = producto_surtir.articulos.producto
-                                producto.cantidad_entradas += item.cantidad
-                                producto.save()
-
-                        if item.autorizado == False:
+                                # Una cantidad rechazada nunca entró a existencias disponibles.
+                                articulo_entrada.cantidad_por_surtir = min(
+                                    articulo_entrada.cantidad_por_surtir or 0, aprobados)
+                            articulo_entrada.agotado = articulo_entrada.cantidad_por_surtir == 0
                             if restantes_liberacion == item.cantidad:
-                                print(restantes_liberacion, item.cantidad)
-                                articulo_entrada.cantidad = articulo_entrada.cantidad - item.cantidad
-                            articulo_entrada.cantidad_por_surtir = articulo_entrada.cantidad_por_surtir - item.cantidad
-                            producto_surtir.cantidad = producto_surtir.cantidad - item.cantidad
-                            articulo_entrada.save()
-                            producto_surtir.save()
-                            if producto_surtir.cantidad == 0:
-                                entrada = Entrada.objects.get(id = articulo_entrada.entrada.id)
-                                entrada.cancelada = True
-                                entrada.save()
+                                articulo_entrada.cantidad -= item.cantidad
                             
                             tipo_nc = Tipo_Nc.objects.get(id = 2)
                             no_conformidad, created = No_Conformidad.objects.get_or_create(

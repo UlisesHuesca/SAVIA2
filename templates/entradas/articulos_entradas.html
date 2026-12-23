@@ -639,10 +639,13 @@ function ActualizarArticulos(producto, cantidad_ingresada, action, entrada_id) {
     })
     .then(function (response) {
         const contentType = response.headers.get('content-type') || '';
-        if (!response.ok || !contentType.includes('application/json')) {
+        if (!contentType.includes('application/json')) {
             throw new Error('La respuesta del servidor no es válida');
         }
-        return response.json();
+        return response.json().then(function (data) {
+            if (!response.ok) throw new Error(data.error || 'No fue posible registrar la entrada');
+            return data;
+        });
     })
     .then(function () {
         location.reload();

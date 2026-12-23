@@ -175,6 +175,21 @@
         </div>
     </section>
 
+    {% if total_inconsistencias %}
+    <div class="alert alert-warning" role="status">
+        <strong>{{ total_inconsistencias }} partida(s) requieren conciliación de saldo.</strong>
+        El surtimiento está bloqueado hasta revisar sus movimientos.
+        <details>
+            <summary>Consultar partidas (hasta 10)</summary>
+            <ul class="mb-0">
+                {% for item in inconsistencias %}
+                <li>Folio {{ item.articulos.orden.folio }} · {{ item.articulos.producto.producto }}
+                    · Registrado: {{ item.cantidad }} · Demanda restante: {{ item.saldo_demanda }}</li>
+                {% endfor %}
+            </ul>
+        </details>
+    </div>
+    {% endif %}
     <section class="sv-card">
         <div class="sv-card-header">
             <h2 class="sv-card-title">

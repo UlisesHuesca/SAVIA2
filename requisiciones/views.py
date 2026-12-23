@@ -12,6 +12,10 @@ from django.contrib import messages
 from django.http import JsonResponse, HttpResponse, FileResponse
 from django.conf import settings
 from django.utils import timezone
+from django.db import transaction
+from django.core.exceptions import PermissionDenied
+from . import devoluciones_salida as ds
+from . import saldos_surtimiento as ss
 from django.template.loader import render_to_string
 from django.contrib.staticfiles import finders
 from reportlab.lib.utils import ImageReader
@@ -199,19 +203,27 @@ def solicitud_autorizada(request):
     pk_perfil = request.session.get('selected_profile_id')
     usuario = Profile.objects.get(id = pk_perfil)
 
-    if usuario.tipo.almacen == True:
-        #productos= ArticulosparaSurtir.objects.filter(Q(salida=False) | Q(surtir=True), articulos__orden__autorizar = True)
-        #productos= ArticulosparaSurtir.objects.filter(Q(salida=False) | Q(surtir=True), articulos__orden__autorizar = True, articulos__orden__tipo__tipo = "normal")
-        #productos= ArticulosparaSurtir.objects.filter(surtir=True, articulos__orden__autorizar = True, articulos__orden__tipo__tipo = "normal", articulos__orden__distrito = usuario.distritos, articulos__orden__complete = True).order_by('-articulos__orden__id')
-        productos = ArticulosparaSurtir.objects.filter(
-            Q(surtir=True) | Q(seleccionado_por = usuario) & Q(seleccionado_salida = True),
-            articulos__orden__autorizar=True, 
-            articulos__orden__tipo__tipo="normal", 
-            articulos__orden__distrito=usuario.distritos, 
-            articulos__orden__complete=True).order_by('-id')
-
+    inconsistencias = ArticulosparaSurtir.objects.none()
+    if usuario.tipo.almacen:
+        base = ArticulosparaSurtir.objects.filter(
+            articulos__orden__autorizar=True,
+            articulos__orden__tipo__tipo="normal",
+            articulos__orden__distrito=usuario.distritos,
+            articulos__orden__complete=True,
+        )
+        calculadas = ss.con_saldo(base)
+        if request.user.pk == 1 and request.user.is_superuser:
+            inconsistencias = calculadas.filter(surtir=True, cantidad__gt=0).filter(
+                Q(cantidad__gt=F("saldo_demanda")) |
+                Q(articulos__producto__producto__servicio=True)
+            )
+        productos = calculadas.filter(
+            Q(surtir=True, cantidad__gt=0, cantidad__lte=F("saldo_demanda")) |
+            Q(seleccionado_por=usuario, seleccionado_salida=True),
+            articulos__producto__producto__servicio=False,
+        ).order_by("-id")
     else:
-        productos = Requis.objects.none()
+        productos = ArticulosparaSurtir.objects.none()
     myfilter = ArticulosparaSurtirFilter(request.GET, queryset=productos)
     productos = myfilter.qs
     #Here is where call a function to generate XLSX, using Openpyxl library
@@ -229,6 +241,8 @@ def solicitud_autorizada(request):
     context= {
         #'productos':productos,
         'productos_list':productos_list,
+        'inconsistencias': inconsistencias.order_by('-id')[:10],
+        'total_inconsistencias': inconsistencias.count(),
         'myfilter':myfilter,
         'usuario':usuario,
         }
@@ -239,8 +253,15 @@ def solicitudes_autorizadas_pendientes(request):
     pk_perfil = request.session.get('selected_profile_id')
     usuario = Profile.objects.get(id = pk_perfil)
     
-    if usuario.tipo.almacenista == True:
-        productos= ArticulosparaSurtir.objects.filter(salida=False, surtir=False, articulos__orden__autorizar = True, articulos__orden__tipo__tipo = "normal", articulos__orden__distrito = usuario.distritos).order_by('-articulos__orden__approved_at')
+    productos = ArticulosparaSurtir.objects.none()
+    if usuario.tipo.almacenista:
+        productos = ss.con_saldo(ArticulosparaSurtir.objects.filter(
+            salida=False, surtir=False,
+            articulos__orden__autorizar=True, articulos__orden__complete=True,
+            articulos__orden__tipo__tipo="normal", articulos__orden__distrito=usuario.distritos,
+            articulos__producto__producto__servicio=False,
+        )).filter(saldo_demanda__gt=0, cantidad__lte=F("saldo_demanda")).order_by(
+            "-articulos__orden__approved_at")
 
     myfilter = ArticulosparaSurtirFilter(request.GET, queryset=productos)
     productos = myfilter.qs
@@ -265,62 +286,123 @@ def solicitudes_autorizadas_pendientes(request):
     return render(request, 'requisiciones/solicitudes_autorizadas_no_surtidas.html',context)
 
 @perfil_seleccionado_required
+@transaction.atomic
 def update_devolucion(request):
-    data= json.loads(request.body)
-    action = data["action"]
-    cantidad = decimal.Decimal(data["val_cantidad"])
-    devolucion = data["devolucion"]
-    producto_id = data["id"]
-    comentario = data["comentario"]
-   
-    devolucion = Devolucion.objects.get(id = devolucion)
-    #print('devolucion', devolucion.tipo.nombre)
+    if request.method != "POST":
+        return JsonResponse({"error": "Se requiere POST."}, status=405)
+    data = json.loads(request.body)
+    devolucion = get_object_or_404(Devolucion, pk=data["devolucion"])
     if devolucion.tipo.nombre == "SALIDA":
-        producto = Salidas.objects.get(vale_salida=devolucion.salida.vale_salida, producto__id = producto_id, entrada = devolucion.salida.entrada, cancelada = False)
-        inv_del_producto = Inventario.objects.get(producto = producto.producto.articulos.producto.producto, distrito =producto.vale_salida.solicitud.distrito)
-    else:
-        producto = ArticulosparaSurtir.objects.get(id = producto_id)
-        inv_del_producto = Inventario.objects.get(producto = producto.articulos.producto.producto, distrito =producto.articulos.orden.distrito)
-        
-
-
+        return ds.editar(request, devolucion, data)
+    usuario = ds.perfil(request)
+    devolucion = get_object_or_404(Devolucion.objects.select_for_update(),
+        pk=devolucion.pk, almacenista=usuario, solicitud__distrito=usuario.distritos)
+    if not usuario.tipo.almacen:
+        raise PermissionDenied
+    if devolucion.complete or devolucion.autorizada is not None:
+        return JsonResponse({"error": "La devolución ya fue enviada o resuelta."}, status=409)
+    producto = get_object_or_404(ArticulosparaSurtir.objects.select_for_update(),
+        pk=data["id"], articulos__orden_id=devolucion.solicitud_id)
+    detalles = Devolucion_Articulos.objects.filter(vale_devolucion=devolucion, producto=producto)
+    action = data.get("action")
     if action == "add":
-        cantidad_total = producto.cantidad - cantidad
-        if cantidad_total < 0:
-            messages.error(request,f'La cantidad que se quiere ingresar sobrepasa la cantidad disponible. {cantidad_total} mayor que {producto.cantidad}')
-        else:
-            if devolucion.tipo.nombre == "SALIDA":
-                devolucion_articulos, created = Devolucion_Articulos.objects.get_or_create(producto= producto.producto, vale_devolucion = devolucion, complete=False)
-            else:
-                devolucion_articulos, created = Devolucion_Articulos.objects.get_or_create(producto=producto, vale_devolucion = devolucion, complete=False)
-            
-            producto.seleccionado = True
-            #Se le resta a la cantidad de artículos para surtir
-            producto.cantidad = producto.cantidad - cantidad
-            producto.cancelada_at = datetime.now()
-            #La cantidad de la devolución es igual a la cantidad que se marcó en la devolución (daaa)
-            devolucion_articulos.cantidad = cantidad
-            devolucion_articulos.comentario = comentario
-            devolucion_articulos.precio = producto.precio
-            devolucion_articulos.complete = True
-            if producto.cantidad == 0: #Si la cantidad de artículos para surtir es igual a 0, si la cantidad a devolver es 0 entonces ya no se puede surtir
-                producto.surtir = False
-            messages.success(request,'Has agregado producto para devolución de manera exitosa')
-            producto.save()
-            devolucion_articulos.save()
-    if action == "remove":
-        if devolucion.tipo.nombre == "SALIDA":
-            item = Devolucion_Articulos.objects.get(producto=producto.producto, vale_devolucion = devolucion, complete = True)
-        else:
-            item = Devolucion_Articulos.objects.get(producto=producto, vale_devolucion = devolucion, complete = True)
-        producto.cantidad = producto.cantidad + item.cantidad
+        try:
+            cantidad = Decimal(str(data.get("val_cantidad")))
+            if not cantidad.is_finite() or not 0 < cantidad <= ss.saldo_surtible(producto):
+                raise ValueError
+            if cantidad != cantidad.quantize(Decimal("0.01")):
+                raise ValueError
+        except (decimal.InvalidOperation, ValueError):
+            return JsonResponse({"error": "Cantidad inválida o saldo inconsistente. Revisa la partida."}, status=409)
+        if detalles.exists() or producto.seleccionado or producto.seleccionado_salida:
+            return JsonResponse({"error": "La partida ya está seleccionada."}, status=409)
+        detalles.create(vale_devolucion=devolucion, producto=producto,
+                        cantidad=cantidad, comentario=data.get("comentario", ""),
+                        precio=producto.precio, complete=True)
+        producto.cantidad -= cantidad
+        producto.seleccionado = True
+        producto.surtir = producto.cantidad > 0
+    elif action == "remove":
+        item = get_object_or_404(detalles, complete=True)
+        producto.cantidad += item.cantidad
         producto.seleccionado = False
-        producto.surtir = True
-        messages.success(request,'Has eliminado un producto de tu listado')
-        producto.save()
+        producto.surtir = producto.cantidad > 0
         item.delete()
+    else:
+        return JsonResponse({"error": "Acción inválida."}, status=400)
+    producto.save(update_fields=["cantidad", "seleccionado", "surtir"])
+    return JsonResponse("Item updated, action executed: " + action, safe=False)
 
-    return JsonResponse('Item updated, action executed: '+data["action"], safe=False)
+
+@transaction.atomic
+def resolver_devolucion_apartado(request, ref, autorizar):
+    usuario = ds.perfil(request)
+    devolucion = get_object_or_404(Devolucion.objects.select_for_update(),
+        pk=ref.pk, solicitud__distrito=usuario.distritos)
+    if not (usuario.tipo.superintendente or (
+            usuario.tipo.subdirector and usuario.distritos.nombre != "BOCA DEL RIO")):
+        raise PermissionDenied
+    if not devolucion.complete or devolucion.autorizada is not None:
+        return ds.aviso(request, "La devolución ya fue resuelta o no se ha enviado.")
+    if devolucion.tipo.nombre not in ("APARTADO", "SIN SALIDA"):
+        return ds.aviso(request, "Tipo de devolución no válido.")
+    detalles = list(Devolucion_Articulos.objects.filter(
+        vale_devolucion=devolucion).order_by("producto_id"))
+    if not detalles or any(not item.complete or item.cantidad <= 0 for item in detalles):
+        return ds.aviso(request, "Revisa los detalles de la devolución.")
+    for item in detalles:
+        producto = ArticulosparaSurtir.objects.select_for_update().get(pk=item.producto_id)
+        if producto.articulos.orden_id != devolucion.solicitud_id:
+            transaction.set_rollback(True)
+            return ds.aviso(request, "Hay un material que no pertenece a la solicitud.")
+        stock = Inventario.objects.select_for_update().get(
+            producto_id=producto.articulos.producto.producto_id,
+            distrito_id=devolucion.solicitud.distrito_id)
+        if autorizar:
+            # Las entradas directas se consumen primero, igual que en las salidas.
+            restante = item.cantidad
+            entradas = EntradaArticulo.objects.select_for_update().filter(
+                articulo_comprado__producto__producto=producto,
+                entrada__completo=True, entrada__cancelada=False,
+                cantidad_por_surtir__gt=0, entrada__oc__req__orden_id=devolucion.solicitud_id,
+            ).order_by("id")
+            for entrada in entradas:
+                if entrada.cantidad_por_surtir > entrada.cantidad:
+                    transaction.set_rollback(True)
+                    return ds.aviso(request, "Una entrada tiene un saldo superior a su recepción. Concilia el material.")
+                aplicado = min(restante, entrada.cantidad_por_surtir)
+                entrada.cantidad_por_surtir -= aplicado
+                entrada.agotado = entrada.cantidad_por_surtir == 0
+                entrada.save(update_fields=["cantidad_por_surtir", "agotado"])
+                restante -= aplicado
+                if restante == 0:
+                    break
+            desde_entradas = item.cantidad - restante
+            if desde_entradas > 0 and stock.cantidad_entradas < desde_entradas:
+                transaction.set_rollback(True)
+                return ds.aviso(request, "El total de entradas no coincide. Concilia el inventario antes de autorizar.")
+            stock.cantidad_entradas -= desde_entradas
+            stock.cantidad += item.cantidad
+            stock._change_reason = f"Devolución de apartado {devolucion.pk}"
+        else:
+            producto.cantidad += item.cantidad
+            producto.surtir = producto.cantidad > 0
+        hay_borrador = Devolucion_Articulos.objects.filter(
+            producto=producto, vale_devolucion__complete=False,
+            vale_devolucion__autorizada__isnull=True,
+        ).exists() or ArticulosRequisitados.objects.filter(
+            producto=producto, req__complete=False, cancelado=False,
+        ).exists()
+        if not hay_borrador:
+            producto.seleccionado = False
+        producto.save(update_fields=["cantidad", "surtir", "seleccionado"])
+        stock.cantidad_apartada = stock.apartada()
+        stock.save(update_fields=["cantidad", "cantidad_entradas", "cantidad_apartada"])
+    devolucion.autorizada = autorizar
+    devolucion.save(update_fields=["autorizada"])
+    messages.success(request, "Devolución autorizada." if autorizar else "Devolución rechazada.")
+    return redirect("matriz-autorizar-devolucion")
+
 
 @perfil_seleccionado_required
 def autorizar_devolucion(request, pk):
@@ -329,62 +411,16 @@ def autorizar_devolucion(request, pk):
     usuario = Profile.objects.get(id = pk_perfil)
     devolucion= Devolucion.objects.get(id=pk)
     productos = Devolucion_Articulos.objects.filter(vale_devolucion = devolucion)
-    if devolucion.tipo.nombre == "SALIDA":
-        salida = Salidas.objects.get(id=devolucion.salida.id)
-    
-    if request.method == 'POST' and 'btnAutorizar' in request.POST:
-        for producto in productos:
-            if devolucion.tipo.nombre == "SALIDA":
-                producto_surtir = Salidas.objects.get(id=devolucion.salida.id)
-                inv_del_producto = Inventario.objects.get(producto = producto.producto.articulos.producto.producto, distrito = usuario.distritos ) 
-                inv_del_producto._change_reason = f'Esta es una devolucion desde un salida {devolucion.id}'
-            else:
-                producto_surtir = ArticulosparaSurtir.objects.get(articulos = producto.producto.articulos)
-                inv_del_producto = Inventario.objects.get(producto = producto_surtir.articulos.producto.producto, distrito = usuario.distritos )
-                inv_del_producto._change_reason = f'Esta es una devolucion desde un surtimiento de inventario {devolucion.id}'
-                #try: Por el momento es un poco confuso lo que se quiere lograr acá, por ello lo voy a comentar, al parecer es un intento de regresar a la entrada ese material pero puede generar más errores que beneficios
-                    # y en realidad lo único requerido es devolver el material al almacén  
-                    #entrada = EntradaArticulo.objects.get(articulo_comprado__producto__producto=producto_surtir, entrada__oc__req__orden=producto_surtir.articulos.orden, agotado = False)
-                    
-                    # Verificar si la cantidad en la entrada es suficiente
-                    #if entrada.cantidad_por_surtir >= producto.cantidad:
-                    #    print(entrada)
-                        # Reducir la cantidad de la entrada según la cantidad de la devolución
-                    #    entrada.cantidad_por_surtir -= producto.cantidad 
-                    #   entrada.save()
-                    #else:
-                        # Manejar el caso en que no hay suficiente cantidad en la entrada (opcional)
-                    #    entrada.cantidad_por_surtir = 0
-                    #    entrada.agotado = True
-                    #    entrada.save()
-                #except EntradaArticulo.DoesNotExist:
-                    # Manejar el caso en que no hay una entrada asociada (opcional)
-                    #messages.error(request, 'No se encontró una entrada asociada para el producto.')
-                    
-            inv_del_producto.cantidad = inv_del_producto.cantidad + producto.cantidad
-            inv_del_producto.save()
-            messages.success(request,'Has autorizado exitosamente una devolución')
-        devolucion.autorizada = True
-        if devolucion.tipo.nombre == "SALIDA":
-            salida.cancelada = True
-            salida.save()
-        devolucion.save()
-        return redirect('matriz-autorizar-devolucion')
-    elif request.method == 'POST' and 'btnCancelar' in request.POST:
-        for producto in productos:
-            if devolucion.tipo.nombre == "SALIDA":
-                producto_surtir = Salidas.objects.get(id=devolucion.salida.id)
-            else:
-                producto_surtir = ArticulosparaSurtir.objects.get(articulos = producto.producto.articulos)
-            producto_surtir.cantidad = producto_surtir.cantidad + producto.cantidad
-            producto_surtir.surtir = True
-            producto_surtir.save()
-            #inv_del_producto.save()
-        devolucion.autorizada = False
-        devolucion.save()
-        return redirect('matriz-autorizar-devolucion')
-    
-    
+    if devolucion.tipo.nombre == "SALIDA" and request.method == "POST":
+        if ("btnAutorizar" in request.POST) == ("btnCancelar" in request.POST):
+            return ds.aviso(request, "Selecciona una sola acción.")
+        return ds.resolver(request, devolucion, "btnAutorizar" in request.POST)
+
+    if request.method == "POST":
+        if ("btnAutorizar" in request.POST) == ("btnCancelar" in request.POST):
+            return ds.aviso(request, "Selecciona una sola acción.")
+        return resolver_devolucion_apartado(request, devolucion, "btnAutorizar" in request.POST)
+
     context= {
         'productos':productos,
         'devolucion':devolucion,
@@ -398,18 +434,9 @@ def cancelar_devolucion(request, pk):
     productos = Devolucion_Articulos.objects.filter(vale_devolucion = devolucion)
 
     if request.method == 'POST' and 'btnCancelar' in request.POST:
-        for producto in productos:
-            if devolucion.tipo.nombre == "SALIDA":
-                producto_surtir = Salidas.objects.get(salida=devolucion.salida)
-            else:
-                producto_surtir = ArticulosparaSurtir.objects.get(articulos = producto.producto.articulos)
-            producto_surtir.cantidad = producto_surtir.cantidad + producto.cantidad
-            producto_surtir.surtir = True
-            producto_surtir.save()
-            #inv_del_producto.save()
-        devolucion.autorizada = False
-        devolucion.save()
-        return redirect('matriz-autorizar-devolucion')
+        if devolucion.tipo.nombre == "SALIDA":
+            return ds.resolver(request, devolucion, False)
+        return resolver_devolucion_apartado(request, devolucion, False)
 
     context= {
         'productos':productos,
@@ -428,7 +455,7 @@ def matriz_autorizar_devolucion(request):
 
     
     myfilter = DevolucionFilter(request.GET, queryset = devoluciones)
-    devoluciones = myfilter.qs
+    devoluciones = myfilter.qs.order_by("-created_at", "-pk")
 
     #Set up pagination
     p = Paginator(devoluciones, 20)
@@ -457,7 +484,7 @@ def salida_material(request, pk):
     #print(orden)
     productos = ArticulosparaSurtir.objects.filter(articulos__orden = orden, surtir=True)
     #print(productos)
-    productos_no_seleccionados = productos.filter(seleccionado_salida = False, cantidad__gt = 0)
+    productos_no_seleccionados = ss.disponibles(productos).filter(seleccionado_salida=False, seleccionado=False)
     
     #Estos corrigen el error de la seleccion doble de productos que provocaba que se generaran productos con salidas y que quedaban pendientes de salir
     productos_seleccionado_doble = productos.filter(cantidad__lte = 0)
@@ -506,7 +533,8 @@ def salida_material(request, pk):
             cantidad_salidas = 0
             cantidad_productos = productos.count()
 
-            productos_vale = ArticulosparaSurtir.objects.filter(articulos__orden = orden)
+            productos_vale = ArticulosparaSurtir.objects.filter(
+                articulos__orden=orden, pk__in=salidas.values('producto_id'))
             print(productos_vale)
             for producto in productos_vale:
                 producto.seleccionado_salida = False
@@ -518,8 +546,8 @@ def salida_material(request, pk):
                     cantidad_salidas = cantidad_salidas + 1
                     print(producto)
                 else:
-                    producto.surtir = True
-                   
+                    producto.surtir = not producto.articulos.producto.producto.servicio
+
                 producto.save()
             if cantidad_productos == cantidad_salidas:
                 orden.requisitado == True #Esta variable creo que podría ser una variable estúpida
@@ -550,14 +578,25 @@ def salida_material(request, pk):
     return render(request, 'requisiciones/salida_material.html',context)
 
 @perfil_seleccionado_required
+@transaction.atomic
 def devolucion_material(request, pk):
-    pk_perfil = request.session.get('selected_profile_id')
-    usuario = Profile.objects.get(id = pk_perfil)
-    orden = Order.objects.get(id = pk)
-    productos_sel = ArticulosparaSurtir.objects.filter(articulos__orden = orden, surtir=True)
+    usuario = ds.perfil(request)
+    orden = get_object_or_404(Order, pk=pk, distrito=usuario.distritos)
+    if not usuario.tipo.almacen:
+        raise PermissionDenied
+    productos_sel = ss.disponibles(ArticulosparaSurtir.objects.filter(articulos__orden=orden))
     tipo = Tipo_Devolucion.objects.get(nombre ="APARTADO" )
-    devolucion, created = Devolucion.objects.get_or_create(almacenista = usuario,complete = False,solicitud=orden, tipo=tipo)
-    productos = Devolucion_Articulos.objects.filter(vale_devolucion = devolucion)
+    borradores = Devolucion.objects.select_for_update().filter(
+        almacenista=usuario, complete=False, solicitud=orden, tipo=tipo, autorizada__isnull=True)
+    if request.method == "POST":
+        devolucion = borradores.first()
+        if not devolucion:
+            messages.warning(request, "La devolución ya fue enviada.")
+            return redirect("solicitud-autorizada")
+    else:
+        devolucion, created = borradores.get_or_create(
+            almacenista=usuario, complete=False, solicitud=orden, tipo=tipo)
+    productos = Devolucion_Articulos.objects.filter(vale_devolucion=devolucion)
     cantidad_items = productos.count()
     form = DevolucionArticulosForm()
     form2 = DevolucionForm()
@@ -566,15 +605,17 @@ def devolucion_material(request, pk):
 
     if request.method == 'POST':
         if "agregar_devolucion" in request.POST:
+            if not productos.filter(complete=True, cantidad__gt=0).exists():
+                messages.warning(request, "Agrega material antes de enviar la devolución.")
+                return redirect("devolucion-material", pk=orden.pk)
             form2 = DevolucionForm(request.POST, instance=devolucion)
             if form2.is_valid():
                 devolucion = form2.save(commit=False)
                 devolucion.complete= True
                 devolucion.hora = datetime.now().time()
                 devolucion.fecha = date.today()
-                devolucion.tipo.nombre = "SIN SALIDA" 
                 devolucion.save()
-                for producto in productos_sel:
+                for producto in ArticulosparaSurtir.objects.filter(pk__in=productos.values('producto_id')):
                     producto.seleccionado = False
                     producto.save()
                 messages.success(request,f'{usuario.staff.staff.first_name}, Has hecho la devolución de manera exitosa')
@@ -601,21 +642,29 @@ def devolucion_material(request, pk):
 
 @perfil_seleccionado_required
 def devolucion_material_salida(request, pk):
-    pk_perfil = request.session.get('selected_profile_id')
-    usuario = Profile.objects.get(id = pk_perfil)
-    salidas = Salidas.objects.all()
-    salida = salidas.get(id=pk)
-    vale_salida = ValeSalidas.objects.get(id=salida.vale_salida.id)
-    orden = Order.objects.get(id = vale_salida.solicitud.id)
-    #Esta es la parte que varía de devolución de material, aquí los productos deben ser salida = True
-    #productos_sel = ArticulosparaSurtir.objects.filter(articulos__orden = orden, salida=True)
-    productos_sel = salida
-    #print(productos_sel)
-   
-    tipo = Tipo_Devolucion.objects.get(nombre ="SALIDA" )
-    devolucion, created = Devolucion.objects.get_or_create(almacenista = usuario,complete = False,solicitud=orden,tipo =tipo, salida =salida)
-    productos = Devolucion_Articulos.objects.filter(vale_devolucion = devolucion)
-    cantidad_items = productos.count()
+    usuario = ds.perfil(request)
+    if not usuario.tipo.almacen:
+        raise PermissionDenied
+    with transaction.atomic():
+        vale_salida, salida = ds.bloquear_salida(usuario, pk)
+        orden = vale_salida.solicitud
+        productos_sel = salida
+        tipo = Tipo_Devolucion.objects.get(nombre="SALIDA")
+        if salida.cancelada or vale_salida.cancelada:
+            messages.warning(request, "Esta salida ya no está activa.")
+            return redirect("reporte-salidas")
+        borradores = Devolucion.objects.select_for_update().filter(
+            almacenista=usuario, complete=False, autorizada=None,
+            solicitud=orden, tipo=tipo, salida=salida)
+        devolucion = borradores.order_by("pk").first()
+        if not devolucion and not salida.cancelada_at and request.method == "GET":
+            devolucion = borradores.create(almacenista=usuario, complete=False,
+                                            solicitud=orden, tipo=tipo, salida=salida)
+        if not devolucion or ds.en_conflicto(devolucion):
+            messages.warning(request, "Revisa si ya existe una devolución pendiente.")
+            return redirect("reporte-salidas")
+        productos = ds.detalles(devolucion)
+        cantidad_items = productos.count()
     form = DevolucionArticulosForm()
     form2 = DevolucionForm()
 
@@ -624,14 +673,21 @@ def devolucion_material_salida(request, pk):
         if "agregar_devolucion" in request.POST:
             form2 = DevolucionForm(request.POST, instance=devolucion)
             if form2.is_valid():
-                devolucion = form2.save(commit=False)
-                devolucion.complete= True
-                devolucion.hora = datetime.now().time()
-                devolucion.fecha = date.today()
-                devolucion.save()
-                #for producto in productos_sel:
-                productos_sel.seleccionado = False
-                productos_sel.save()
+                with transaction.atomic():
+                    vale, linea, actual = ds.bloquear(request, devolucion, editor=True)
+                    if (actual.complete or ds.invalida(vale, linea, actual)
+                            or request.POST.get("borrador_salida") != str(actual.pk)
+                            or ds.reservado(actual, linea) is None):
+                        messages.warning(request, "Revisa el detalle antes de enviar la devolución.")
+                        return redirect("reporte-salidas")
+                    actual.comentario = form2.cleaned_data["comentario"]
+                    actual.complete = True
+                    actual.hora = datetime.now().time()
+                    actual.fecha = date.today()
+                    actual.save(update_fields=["comentario", "complete", "hora", "fecha"])
+                    linea.seleccionado = False
+                    linea.save(update_fields=["seleccionado"])
+                    devolucion = actual
                 messages.success(request,f'{usuario.staff.staff.first_name}, Has hecho la devolución de manera exitosa')
                 email = EmailMessage(
                     f'Cancelación de solicitud: {orden.folio}',
@@ -676,6 +732,8 @@ def solicitud_autorizada_firma(request):
     return render(request, 'requisiciones/solicitudes_autorizadas_firma.html',context)
 
 
+@perfil_seleccionado_required
+@transaction.atomic
 def update_salida(request):
     data= json.loads(request.body)
     action = data["action"]
@@ -683,11 +741,17 @@ def update_salida(request):
     vale_salida_id = data["salida"]
     producto_id = data["id"]
     id_salida =data["id_salida"]
-    producto = ArticulosparaSurtir.objects.get(id = producto_id)
+    producto = ArticulosparaSurtir.objects.select_for_update().get(id=producto_id)
     print(producto_id, producto, 'cantidad_sal', cantidad)
     print('orden:',producto.articulos.orden)
-    vale_salida = ValeSalidas.objects.get(id = vale_salida_id)
-    inv_del_producto = Inventario.objects.get(producto = producto.articulos.producto.producto, distrito = producto.articulos.orden.distrito)
+    vale_salida = ValeSalidas.objects.select_for_update().get(id=vale_salida_id)
+    perfil_actual = ds.perfil(request)
+    if (not perfil_actual.tipo.almacen or vale_salida.complete or
+            vale_salida.almacenista_id != perfil_actual.pk or
+            vale_salida.solicitud_id != producto.articulos.orden_id or
+            vale_salida.solicitud.distrito_id != perfil_actual.distritos_id):
+        return JsonResponse({"error": "La salida no está disponible para edición."}, status=409)
+    inv_del_producto = Inventario.objects.select_for_update().get(producto = producto.articulos.producto.producto, distrito = producto.articulos.orden.distrito)
     entradas = EntradaArticulo.objects.filter(articulo_comprado__producto__producto = producto, agotado=False, entrada__oc__req__orden= producto.articulos.orden).aggregate(cantidad_surtir=Sum('cantidad_por_surtir'))
     suma_entradas = entradas['cantidad_surtir']
     #Si no existen entradas la suma_entradas es igual a None, lo convierto en 0 para que pueda pasar la condicional #Definitoria
@@ -695,6 +759,9 @@ def update_salida(request):
         suma_entradas = 0
 
     if action == "add":
+        if (not cantidad.is_finite() or not 0 < cantidad <= ss.saldo_surtible(producto)
+                or producto.seleccionado):
+            return JsonResponse({"error": "Cantidad inválida o saldo inconsistente. Revisa la partida."}, status=409)
         #con cantidad total establezco si la "cantidad" no sobrepasa lo que tengo que surtir(producto.cantidad)     
         cantidad_total = producto.cantidad - cantidad
         #print('cantidad_total',cantidad_total)
@@ -855,12 +922,11 @@ def update_salida(request):
             inv_del_producto.save()
         
     if action == "remove":
-        item = Salidas.objects.get(vale_salida = vale_salida, id = id_salida)
+        item = Salidas.objects.get(vale_salida=vale_salida, id=id_salida, producto=producto)
         id_entrada = item.entrada
         if item.entrada and item.entrada != 0:
             entrada = EntradaArticulo.objects.get(id=item.entrada)
-            inv_del_producto.cantidad_entradas = inv_del_producto.cantidad_entradas + item.cantidad
-            entrada.cantidad_por_surtir += item.cantidad 
+            entrada.cantidad_por_surtir += item.cantidad
             inv_del_producto.cantidad_entradas += item.cantidad
             producto.cantidad += item.cantidad
             entrada.agotado = False
@@ -1064,6 +1130,8 @@ def requisicion_creada_detalle(request, pk):
 
     return render(request,'requisiciones/requisicion_creada_detalle.html', context)
 
+@perfil_seleccionado_required
+@transaction.atomic
 def update_requisicion(request):
     data= json.loads(request.body)
     action = data["action"]
@@ -1074,11 +1142,14 @@ def update_requisicion(request):
     #requi = Requis.objects.get(id=pk)
     orden = Order.objects.get(id=pk)
 
-    producto = ArticulosparaSurtir.objects.get(id = producto_id)
-    
+    producto = ArticulosparaSurtir.objects.select_for_update().get(id=producto_id, articulos__orden=orden)
+
     #ordenado = ArticulosOrdenados.objects.filter(orden = orden, producto = producto.articulos.id)
    
     if action == "add":
+        if (orden.tipo.tipo == "normal" and
+                (not cantidad.is_finite() or not 0 < cantidad <= ss.cantidad_pendiente(producto))):
+            return JsonResponse({"error": "La cantidad excede la demanda que falta por abastecer."}, status=409)
         requi, created = Requis.objects.get_or_create(complete=False,orden=orden)
         item, created = ArticulosRequisitados.objects.get_or_create(req=requi, producto = producto)
         item.cantidad = cantidad  
