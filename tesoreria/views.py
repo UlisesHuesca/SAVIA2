@@ -1918,46 +1918,53 @@ def matriz_pagos(request):
            
             return convert_excel_matriz_pagos_xlsxwriter(pagos_excel, devoluciones_oc=devoluciones_oc,)
         elif 'btnReporteXML' in request.POST:
-            fecha_inicio = parse_date(request.POST.get('fecha_inicio'))
-            fecha_fin = parse_date(request.POST.get('fecha_fin'))
-            distrito_id = request.POST.get('distrito')
-            tesorero_id = request.POST.get('tesorero')
-            folio = request.POST.get('folio')
-            print('reporte_xml')
-            if usuario.distritos.nombre == "MATRIZ" and usuario.tipo.documentos == False:
-                pagos = Pago.objects.filter(hecho=True)
-                if fecha_inicio and fecha_fin:
-                    pagos = pagos.objects.filter(Q(pagado_real__range=[fecha_inicio, fecha_fin])|Q(pagado_date__range=[fecha_inicio, fecha_fin]))
-              
+            try:
+                fecha_inicio = parse_date(request.POST.get('fecha_inicio') or '')
+                fecha_fin = parse_date(request.POST.get('fecha_fin') or '')
+            except ValueError:
+                messages.error(request, 'Revisa las fechas del reporte XML.')
+                return redirect('matriz-pagos')
 
-                if folio:
-                    pagos = pagos.filter(
-                        Q(gasto__folio=folio) |
-                        Q(oc__folio=folio) |
-                        Q(viatico__folio=folio)
-                    )
-                if distrito_id:
-                    pagos = pagos.filter(
-                        Q(gasto__distrito_id=distrito_id) |
-                        Q(oc__req__orden__distrito_id=distrito_id) |
-                        Q(viatico__distrito_id=distrito_id)
-                    )
+            folio = request.POST.get('folio', '').strip()
+            if folio and (not folio.isdecimal() or len(folio) > 10 or int(folio) > 2147483647):
+                messages.error(request, 'Ingresa un folio numérico o deja el campo vacío.')
+                return redirect('matriz-pagos')
 
+            es_matriz = usuario.distritos.nombre == 'MATRIZ' and not usuario.tipo.documentos
+            if es_matriz:
+                pagos = Pago.objects.filter(hecho=True, eliminado=False)
+                distrito_id = request.POST.get('distrito')
+                tesorero_id = request.POST.get('tesorero')
                 if tesorero_id:
                     pagos = pagos.filter(tesorero_id=tesorero_id)
             else:
+                pagos = pagos.filter(hecho=True)
+                distrito_id = usuario.distritos_id
+
+            if distrito_id:
                 pagos = pagos.filter(
-                    Q(pagado_real__range=[fecha_inicio, fecha_fin])|
-                    Q(pagado_date__range=[fecha_inicio, fecha_fin])|
-                    Q(gasto__folio=folio) |
-                    Q(oc__folio=folio) |
-                    Q(viatico__folio=folio)|
-                    Q(gasto__distrito__nombre=usuario.distritos.nombre) |
-                    Q(oc__req__orden__distrito__nombre=usuario.distritos.nombre) |
-                    Q(viatico__distrito__nombre=usuario.distritos.nombre),
-                    hecho = True
+                    Q(gasto__distrito_id=distrito_id) |
+                    Q(oc__req__orden__distrito_id=distrito_id) |
+                    Q(viatico__distrito_id=distrito_id)
                 )
-             
+
+            if folio:
+                pagos = pagos.filter(Q(gasto__folio=folio) | Q(oc__folio=folio) | Q(viatico__folio=folio))
+            
+            if fecha_inicio or fecha_fin:
+                if fecha_inicio and fecha_fin and fecha_inicio > fecha_fin:
+                    messages.error(request, 'La fecha inicial debe ser anterior o igual a la final.')
+                    return redirect('matriz-pagos')
+                real = Q()
+                registro = Q()
+                if fecha_inicio:
+                    real &= Q(pagado_real__gte=fecha_inicio)
+                    registro &= Q(pagado_date__date__gte=fecha_inicio)
+                if fecha_fin:
+                    real &= Q(pagado_real__lte=fecha_fin)
+                    registro &= Q(pagado_date__date__lte=fecha_fin)
+                pagos = pagos.filter(real | registro)
+
             datos_xml_lista = []
             for pago in pagos:
                 if pago.gasto:
@@ -1986,11 +1993,7 @@ def matriz_pagos(request):
                 total_sat = dato.get('Total SAT', 0)
                 uuid = dato.get('Folio Fiscal (UUID)', '')
 
-                if (
-                    rfc_emisor
-                    and rfc_receptor
-                    and uuid
-                ):
+                if (rfc_emisor and rfc_receptor and uuid):
                     estado_sat = consultar_estatus_sat(
                         rfc_emisor=rfc_emisor,
                         rfc_receptor=rfc_receptor,
@@ -2007,10 +2010,7 @@ def matriz_pagos(request):
                     )
 
                 else:
-                    dato['EstadoSAT'] = (
-                        'No fue posible validar: '
-                        'faltan datos del CFDI'
-                    )
+                    dato['EstadoSAT'] = ('No fue posible validar: faltan datos del CFDI')
 
                     dato['Fecha Validación SAT'] = ''
             output = generar_excel_xmls(datos_xml_lista)
@@ -2055,7 +2055,6 @@ def matriz_pagos(request):
                         pagos = pagos.filter(tesorero_id=tesorero_id)
 
                 if folio:
-                    pagos = Pago.objects.filter(hecho = True)
                     pagos = pagos.filter(
                         Q(gasto__folio=folio) |
                         Q(oc__folio=folio) |
