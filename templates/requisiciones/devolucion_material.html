@@ -101,6 +101,7 @@
                     {% if cantidad_items > 0 %}
 
                         <form method="POST" id="OrderForm">
+                            <input type="hidden" name="borrador_salida" value="{{ devolucion.id|unlocalize }}">
                             {% csrf_token %}
 
                             <div class="mb-4">
@@ -176,7 +177,7 @@
                         class="alert alert-light border mb-4"
                         id="producto"
                         cantidad_sol="{{ productos_sel.producto.articulos.producto.cantidad }}"
-                        cantidad="{{ productos_sel.cantidad }}"
+                        cantidad="{{ productos_sel.cantidad|unlocalize }}"
                         valor="{{ productos_sel.producto.id|unlocalize }}"
                     >
                         <div class="d-flex flex-column flex-md-row align-items-md-center gap-3">

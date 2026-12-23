@@ -387,8 +387,10 @@ function ActualizarArticulos(salida, id, cantidad, action, idSalida) {
         })
     })
     .then(function (response) {
-        if (!response.ok) throw new Error("No fue posible actualizar la salida");
-        return response.json();
+        return response.json().then(function (data) {
+            if (!response.ok) throw new Error(data.error || "No fue posible actualizar la salida");
+            return data;
+        });
     })
     .then(function () { window.location.reload(); })
     .catch(function (error) {

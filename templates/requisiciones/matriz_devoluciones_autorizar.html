@@ -1,213 +1,166 @@
 {% extends 'partials/base.html' %}
-{% load crispy_forms_tags %}
-{% load static %}
-{% load widget_tweaks %}
 {% load tt_extras %}
-<html>
-<head>
-{% block title %}Autorización Devolución Almacén{% endblock %}
-</head>
-<body>
+
+{% block title %}Autorización de devoluciones{% endblock %}
 {% block content %}
-<hr>
-<hr>
-<hr>
-<hr>
-<div class = "row mt-2 bg-white">
-    <!--<ul class="nav nav-pills" >
-        <li class="nav-item mx-2 pl-5">
-            <button type="submit" class="btn btn-outline-success" value='Reporte Excel'>
-                <i class="fa-solid fa-file-excel fa-2xl"></i>
-            </button>
-        </li>
-        <li class="nav-item mx-2">
-            <button type="button" class="btn btn-outline-danger">
-                <i class="fa-solid fa-file-pdf fa-2xl"></i>
-            </button>
-        </li>
-    </ul>-->
-</div>
+<main class="sv-page sv-page-with-navbar">
+    <header class="sv-page-header">
+        <div>
+            <h1 class="sv-page-title">
+                <span class="sv-page-title-icon"><i class="fa-solid fa-rotate-left"></i></span>
+                Autorización de devoluciones
+            </h1>
+            <p class="sv-page-subtitle">Revisa los productos de cada devolución antes de autorizarla o rechazarla.</p>
+        </div>
+        <span class="sv-badge sv-badge-primary">
+            <i class="fa-solid fa-clock"></i>
+            {{ devoluciones_list.paginator.count }} pendiente{{ devoluciones_list.paginator.count|pluralize }}
+        </span>
+    </header>
 
-<!-- Esta es la zona donde se crean los mensajes perrones con sweet alert -->
-<div class="row my-4">
-    <div class="col-md-4">
-    <script src="//cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-        {% if messages %}
-            {% for message in messages %}
-                {% if message.tags == "error" %}
-                <script>
-                Swal.fire({
-                    "title":"Error",
-                    "text":"{{message}}",
-                    "icon":"error",
-                })
-                </script>
-                {% else %}
-                <script>
-                Swal.fire({
-                    "title":"Excelente",
-                    "text":"{{message}}",
-                    "icon":"success",
-                })
-                </script>
-                {% endif %}
-            {% endfor %}
+    {% for message in messages %}
+    <div role="alert" class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags|default:'info' }}{% endif %}">
+        {{ message }}
+    </div>
+    {% endfor %}
+
+    <section class="sv-card">
+        <div class="sv-card-header">
+            <h2 class="sv-card-title"><i class="fa-solid fa-clipboard-check"></i> Pendientes de autorización</h2>
+            <span class="sv-badge sv-badge-dark">Página {{ devoluciones_list.number }} de {{ devoluciones_list.paginator.num_pages }}</span>
+        </div>
+        {% if devoluciones_list %}
+        <div class="sv-table-wrap">
+            <table class="sv-table sv-table-wide">
+                <thead>
+                    <tr>
+                        <th scope="col">Devolución</th>
+                        <th scope="col">Solicitud</th>
+                        <th scope="col">Almacenista</th>
+                        <th scope="col">Solicitante</th>
+                        <th scope="col">Proyecto / Subproyecto</th>
+                        <th scope="col">Operación</th>
+                        <th scope="col">Creado</th>
+                        <th scope="col">Acciones</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for item in devoluciones_list %}
+                    <tr>
+                        <td><span class="sv-folio">D{{ item.id }}</span>
+                            <span class="sv-cell-subtitle">{{ item.tipo.nombre|default:""|capfirst }}</span>
+                        </td>
+                        <td><span class="sv-cell-title">{{ item.solicitud.folio }}</span></td>
+                        <td>{{ item.almacenista.staff.staff.get_full_name }}</td>
+                        <td>{{ item.solicitud.staff.staff.staff.get_full_name }}</td>
+                        <td>
+                            <span class="sv-cell-title">{{ item.solicitud.proyecto.nombre }}</span>
+                            <span class="sv-cell-subtitle">{{ item.solicitud.subproyecto.nombre }}</span>
+                        </td>
+                        <td>{{ item.solicitud.operacion }}</td>
+                        <td class="text-nowrap">{{ item.created_at|date:"d/m/Y" }}</td>
+                        <td>
+                            <form class="sv-actions js-resolver-devolucion" method="post" action="{% url 'autorizar-devolucion' item.id %}">
+                                {% csrf_token %}
+                                <button type="button" class="sv-btn sv-btn-outline" data-bs-toggle="modal"
+                                        data-bs-target="#detalleDevolucion" hx-target="#detalleContenido"
+                                        hx-get="{% url 'cancelar-devolucion' item.id %}" hx-sync="#detalleContenido:replace"
+                                        aria-label="Ver productos de D{{ item.id }}">
+                                    <i class="fa-solid fa-boxes-stacked"></i> Productos
+                                </button>
+                                <button type="submit" name="btnCancelar" class="sv-btn sv-btn-danger sv-btn-icon"
+                                        title="Rechazar" aria-label="Rechazar devolución D{{ item.id }}">
+                                    <i class="fa-solid fa-xmark"></i>
+                                </button>
+                                <button type="submit" name="btnAutorizar" class="sv-btn sv-btn-success sv-btn-icon"
+                                        title="Autorizar" aria-label="Autorizar devolución D{{ item.id }}">
+                                    <i class="fa-solid fa-check"></i>
+                                </button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="sv-empty">
+            <span class="sv-empty-icon"><i class="fa-solid fa-circle-check"></i></span>
+            <span class="sv-empty-title">No hay devoluciones pendientes de autorización</span>
+        </div>
         {% endif %}
-    </div>
-</div>
-<div id="loadingIndicator" style="display:none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 0, 0, 0.5); z-index: 1000;">
-    <div style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: row; align-items: center; justify-content: center;">
-        <img src="{% static 'images/SAVIA_Logo.png' %}" alt="Logo" style="width: 100px; height: 100px; border-radius: 50%; margin-right: 10px;">
-        <p style="color: white; margin: 0;">Generando reporte, por favor espera...&nbsp;<i class="fa-solid fa-mug-hot"></i></p>
-    </div>
-</div>
-
-<div class = "row">
-    <div class = "card">
-        <div class ="card-header">
-            <h3>Autorización de devoluciones</h3>
-        </div>
-        <div class ="table-responsive-sm">
-        <table class="table bg-white">
-            <thead class="text-black" style="background-color: #F5F5F5;">
-                <tr>
-                    <th scope="col">Folio</th>
-                    <th scope="col">Almacenista</th>
-                    <th scope="col">Solicitante</th>
-                    <th scope="col">Proyecto</th>
-                    <th class="d-none d-lg-table-cell">Subproyecto</th>
-                    <th class="d-none d-lg-table-cell">Operación</th>
-                    <th scope="col">Creado</th>
-                    <th>Detalles</th>
-                    <th scope="col">Acción</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for item in devoluciones_list  %}
-                <tr>
-                    <th  scope="row">D{{item.id}}</th>
-                    <td  >{{item.almacenista.staff.staff.first_name}} {{item.almacenista.staff.staff.last_name}}</td>
-                    <td  >{{item.solicitud.staff.staff.staff.first_name}} {{item.solicitud.staff.staff.staff.last_name}}</td>
-                    <td >{{item.solicitud.proyecto.nombre}}</td>
-                    <td class="d-none d-lg-table-cell" >{{item.solicitud.subproyecto.nombre}}</td>
-                    <td class="d-none d-lg-table-cell">{{item.solicitud.operacion}}</td>
-                    <td>{{item.created_at}} </td>
-                    <td>
-                        <ul class="nav nav-pills">
-                            <li class="nav-item m-1">
-                                <a id="myBtn" type="button" class="btn btn-outline-info" data-bs-toggle="modal" data-bs-target='#dialog' hx-target="#document" hx-get="{% url 'cancelar-devolucion' item.id %}">Productos</a>
-                            </li>
-                        </ul>
-                    </td>
-                    <td >
-                        <form method="post" action="{% url 'autorizar-devolucion' item.id %}" onsubmit="mostrarIndicadorCarga();">
-                            {% csrf_token %}
-                            <ul class="nav nav-pills">
-                                <li class="nav-item m-1">
-                                    <button type="submit" name="btnCancelar" class="btn btn-outline-danger"><i class="fa-solid fa-xmark"></i></button>
-                                </li>
-                                <li class="nav-item m-1">
-                                    <button type="submit" name="btnAutorizar" class="btn btn-outline-success"><i class="fa-solid fa-check"></i></button>
-                                </li>
-                            </ul>
-                        </form>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-        </div>
-    </div>
-    </div>
-    <nav aria-label="Page navigation example">
-        <ul class="pagination justify-content-center">
-            {% if devoluciones_list.has_previous %}
-                <li class="page-item"><a class="page-link" style="color:#3E92CC" href="{% my_url 1 'page' request.GET.urlencode %}"><i class="fa-solid fa-angles-left"></i></a></li>
-                <li class="page-item"><a class="page-link" style="color:#3E92CC" href="{% my_url devoluciones_list.previous_page_number  'page' request.GET.urlencode %}"><i class="fa-solid fa-angle-left"></i></a></li>
-            {% endif %}
-
-            {% for item in devoluciones_list.paginator.page_range %}
-                {% if devoluciones_list.number == item %}
-                    <li class="page-item active"><a href="#" class="page-link bg-dark">{{item}}</a></li>
-                {% elif item > devoluciones_list.number|add:'-2' and item < devoluciones_list.number|add:'2' %}
-                    <li class="page-item "><a class="page-link" style="color:#3E92CC" href="{% my_url item 'page' request.GET.urlencode %}" class="page-link">{{item}}</a></li>
+        {% if devoluciones_list.paginator.num_pages > 1 %}
+        <nav class="sv-pagination-wrap" aria-label="Paginación de devoluciones">
+            <ul class="pagination sv-pagination justify-content-center">
+                {% if devoluciones_list.has_previous %}
+                <li class="page-item">
+                    <a class="page-link" href="{% my_url 1 'page' request.GET.urlencode %}" aria-label="Primera página">
+                        <i class="fa-solid fa-angles-left"></i>
+                    </a>
+                </li>
+                <li class="page-item">
+                    <a class="page-link" href="{% my_url devoluciones_list.previous_page_number 'page' request.GET.urlencode %}" aria-label="Página anterior">
+                        <i class="fa-solid fa-angle-left"></i>
+                    </a>
+                </li>
                 {% endif %}
-            {% endfor %}
 
-            {% if devoluciones_list.paginator.num_pages > devoluciones_list.number|add:'2' %}
-            <li><a class="page-link" style="color:#3E92CC" href="?page={{devoluciones_list.number|add:'2'}}">&hellip;</a></li>
-            <li><a style="color:#3E92CC" href="?page={{ item }}">{{item}}</a></li>
-            <li><a class="page-link" style="color:#3E92CC" href="{% my_url devoluciones_list.paginator.num_pages 'page' request.GET.urlencode %}">{{devoluciones_list.paginator.num_pages}}</a></li>
-            {% endif %}
+                {% for item in devoluciones_list.paginator.page_range %}
+                    {% if devoluciones_list.number == item %}
+                    <li class="page-item active" aria-current="page">
+                        <span class="page-link">{{ item }}</span>
+                    </li>
+                    {% elif item > devoluciones_list.number|add:'-2' and item < devoluciones_list.number|add:'2' %}
+                    <li class="page-item">
+                        <a class="page-link" href="{% my_url item 'page' request.GET.urlencode %}">{{ item }}</a>
+                    </li>
+                    {% endif %}
+                {% endfor %}
 
-            {% if devoluciones_list.has_next %}
-                <li class="page-item"><a class="page-link" style="color:#3E92CC" href="{% my_url devoluciones_list.next_page_number 'page' request.GET.urlencode %}"><i class="fa-solid fa-chevron-right"></i></a></li>
-                <li class="page-item"><a class="page-link" style="color:#3E92CC" href="{% my_url devoluciones_list.paginator.num_pages 'page' request.GET.urlencode %}"><i class="fa-solid fa-angles-right"></i></a></a></li>
-            {% endif %}
-        </ul>
-    </nav>
+                {% if devoluciones_list.has_next %}
+                <li class="page-item">
+                    <a class="page-link" href="{% my_url devoluciones_list.next_page_number 'page' request.GET.urlencode %}" aria-label="Página siguiente">
+                        <i class="fa-solid fa-chevron-right"></i>
+                    </a>
+                </li>
+                <li class="page-item">
+                    <a class="page-link" href="{% my_url devoluciones_list.paginator.num_pages 'page' request.GET.urlencode %}" aria-label="Última página">
+                        <i class="fa-solid fa-angles-right"></i>
+                    </a>
+                </li>
+                {% endif %}
+            </ul>
+        </nav>
+        {% endif %}
+    </section>
+</main>
 
-<!--Este es el modal-->
-<div class="modal fade" id ="dialog" data-bs-backdrop="static" data-bs-keyboard="false" tabindex="-1" role="dialog">
-    <div class="modal-dialog model-sm modal-md-lg modal-dialog-centered" id="document" role="document" hx-target="this">
-
+<div class="modal fade" id="detalleDevolucion" tabindex="-1" aria-label="Productos de la devolución" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content sv-modal" id="detalleContenido" aria-live="polite"></div>
     </div>
 </div>
-
-
-
-<script src="https://code.jquery.com/jquery-3.6.0.min.js" integrity="sha256-/xUj+3OJU5yExlq6GSYGSHk7tPXikynS7ogEvDej/m4=" crossorigin="anonymous"></script>
-<script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
-<script src="//cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <script>
-
-// Función para obtener el valor de una cookie por su nombre
-function getCookie(name) {
-    let cookieValue = null;
-    if (document.cookie && document.cookie !== '') {
-        const cookies = document.cookie.split(';');
-        for (let i = 0; i < cookies.length; i++) {
-            const cookie = cookies[i].trim();
-            if (cookie.substring(0, name.length + 1) === (name + '=')) {
-                cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
-                break;
-            }
+    const detalleContenido = document.getElementById("detalleContenido");
+    document.getElementById("detalleDevolucion").addEventListener("show.bs.modal", () => {
+        detalleContenido.innerHTML = '<div class="modal-body text-center py-4">Cargando productos…</div>';
+    });
+    function errorDetalle(event) {
+        if (event.detail.target === detalleContenido) {
+            detalleContenido.innerHTML = '<div class="modal-body">No se pudieron cargar los productos. Cierra e intenta de nuevo.</div>';
         }
     }
-    return cookieValue;
-}
-
-function mostrarIndicadorCarga() {
-    var btn = document.getElementById('btnExcel')
-    document.getElementById('loadingIndicator').style.display = 'block';
-    
-    verificarDescargaIniciada();
-    btn.classList.add('d-none')
-}
-
-function verificarDescargaIniciada(){
-    const checkDescarga = setInterval(() => {
-        const descargaIniciada = getCookie('descarga_iniciada');
-        if (descargaIniciada === 'true') {
-            // Ocultar el indicador de carga
-            document.getElementById('loadingIndicator').style.display = 'none';
-            
-            // Opcional: Borrar la cookie si es necesario
-            document.cookie = 'descarga_iniciada=; Max-Age=-99999999;';
-            
-            clearInterval(checkDescarga);
-
-        }
-    }, 1000); // Revisar cada segundo
-}
-
-
-var dataSpyList = [].slice.call(document.querySelectorAll('[data-bs-spy="scroll"]'))
-dataSpyList.forEach(function (dataSpyEl) {
-  bootstrap.ScrollSpy.getInstance(dataSpyEl)
-    .refresh()
-}) 
+    document.body.addEventListener("htmx:responseError", errorDetalle);
+    document.body.addEventListener("htmx:sendError", errorDetalle);
+    document.querySelectorAll(".js-resolver-devolucion").forEach(form => {
+        form.addEventListener("submit", event => {
+            if (form.getAttribute("aria-busy") === "true") {
+                event.preventDefault();
+                return;
+            }
+            form.setAttribute("aria-busy", "true");
+            if (event.submitter) event.submitter.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+        });
+    });
 </script>
 {% endblock %}
-</body>
-</html>

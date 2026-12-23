@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django import forms
 from simple_history.admin import SimpleHistoryAdmin
 from .models import Product, Order, Familia, Unidad, Subfamilia, Marca, Inventario, ArticulosOrdenados, ArticulosparaSurtir, Products_Batch, Tipo_Orden, Inventario_Batch, Activo, Estatus_Activo
 from .models import Producto_Calidad, Requerimiento_Calidad, Tipo_Requerimiento, PriceRefChange, Tipo_Activo
@@ -40,7 +41,36 @@ class ArticulosOrdenadosAdmin(admin.ModelAdmin):
     search_fields = ['producto__producto__nombre', 'producto__producto__codigo','orden__folio']
     raw_id_fields = ('producto','orden',) 
 
+class ArticulosparaSurtirAdminForm(forms.ModelForm):
+    class Meta:
+        model = ArticulosparaSurtir
+        fields = "__all__"
+
+    def clean(self):
+        datos = super().clean()
+        articulo = datos.get("articulos")
+        cantidad = datos.get("cantidad")
+        requisitar = datos.get("cantidad_requisitar")
+        if (articulo and articulo.orden.tipo.tipo == "normal"
+                and cantidad is not None and requisitar is not None
+                and set(self.changed_data) & {"articulos", "cantidad", "cantidad_requisitar", "surtir", "requisitar"}):
+            from requisiciones.saldos_surtimiento import saldo_demanda
+
+            restante = articulo.cantidad
+            if self.instance.pk:
+                restante -= self.instance.articulos.cantidad - saldo_demanda(self.instance)
+            if cantidad < 0 or requisitar < 0 or cantidad + requisitar > restante:
+                raise forms.ValidationError(
+                    "El apartado y la cantidad por requisitar exceden el saldo de la solicitud. "
+                    "Concilia el inventario y los movimientos antes de cambiar estas cantidades."
+                )
+            if datos.get("surtir") and articulo.producto.producto.servicio:
+                raise forms.ValidationError("Los servicios no se surten desde almacén.")
+        return datos
+
+
 class ArticulosparaSurtirAdmin(admin.ModelAdmin):
+    form = ArticulosparaSurtirAdminForm
     list_display = ('id','articulos','cantidad', 'surtir','requisitar','cantidad_requisitar','salida','precio','seleccionado','seleccionado_salida')
     search_fields = ['articulos__orden__folio','articulos__producto__producto__nombre','articulos__orden__distrito__nombre']
     raw_id_fields = ('articulos','seleccionado_por')

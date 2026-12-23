@@ -1,120 +1,70 @@
-{% extends 'partials/base_w_nav.html' %}
-{% load crispy_forms_tags %}
-{% load static %}
-<html>
-<head>
-{% block title %}Cancelación Devolucion{% endblock %}
-</head>
-<body>
-{% block content %}
-<!-- Esta es la zona donde se crean los mensajes excitantes con sweet alert -->
-<div class="row my-4">
-    <div class="col-md-4">
-    <script src="//cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-        {% if messages %}
-            {% for message in messages %}
-                {% if message.tags == "error" %}
-                <script>
-                Swal.fire({
-                    "title":"Error",
-                    "text":"{{message}}",
-                    "icon":"error",
-                })
-                </script>
-                {% else %}
-                <script>
-                Swal.fire({
-                    "title":"Excelente",
-                    "text":"{{message}}",
-                    "icon":"success",
-                })
-                </script>
-                {% endif %}
-            {% endfor %}
+<div class="modal-header">
+    <div>
+        <span class="sv-page-eyebrow">Solicitud {{ devolucion.solicitud.folio }}</span>
+        <h2 class="modal-title sv-card-title">
+            <i class="fa-solid fa-boxes-stacked"></i> Productos de la devolución D{{ devolucion.id }}
+        </h2>
+    </div>
+    <button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+</div>
+<div class="modal-body">
+    <dl class="row g-3 mb-4">
+        <div class="col-md-4">
+            <dt class="sv-cell-subtitle">Solicitante</dt>
+            <dd class="sv-cell-title mb-0">{{ devolucion.solicitud.staff.staff.staff.get_full_name }}</dd>
+        </div>
+        <div class="col-md-4">
+            <dt class="sv-cell-subtitle">Proyecto</dt>
+            <dd class="sv-cell-title mb-0">{{ devolucion.solicitud.proyecto.nombre }}</dd>
+        </div>
+        <div class="col-md-4">
+            <dt class="sv-cell-subtitle">Subproyecto</dt>
+            <dd class="sv-cell-title mb-0">{{ devolucion.solicitud.subproyecto.nombre }}</dd>
+        </div>
+        {% if devolucion.comentario %}
+        <div class="col-12">
+            <dt class="sv-cell-subtitle">Comentario general</dt>
+            <dd class="mb-0 text-break">{{ devolucion.comentario }}</dd>
+        </div>
         {% endif %}
+    </dl>
+    <div class="sv-table-wrap">
+        <table class="sv-table">
+            <thead>
+                <tr>
+                    <th scope="col">Producto</th>
+                    <th scope="col" class="text-end">Cantidad</th>
+                    <th scope="col" class="text-end">Precio unitario</th>
+                    <th scope="col">Comentario</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in productos %}
+                {% with inventario=item.producto.articulos.producto %}
+                <tr>
+                    <td>
+                        <div class="d-flex gap-3 align-items-center">
+                            {% if inventario.producto.imageURL %}
+                            <img class="rounded" width="44" height="44" style="object-fit:contain" src="{{ inventario.producto.imageURL }}" alt="">
+                            {% endif %}
+                            <div>
+                                <span class="sv-cell-title">{{ inventario.producto.nombre }}</span>
+                                <span class="sv-cell-subtitle">{{ inventario.producto.codigo }}</span>
+                            </div>
+                        </div>
+                    </td>
+                    <td class="text-end"><strong>{{ item.cantidad }}</strong></td>
+                    <td class="text-end">${{ inventario.price }}</td>
+                    <td class="text-break">{{ item.comentario|default:"—" }}</td>
+                </tr>
+                {% endwith %}
+                {% empty %}
+                <tr><td colspan="4" class="text-center">Sin productos registrados</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
     </div>
 </div>
-    <div class="modal-content">
-        <div class="modal-header">
-            <h5 class="modal-title" id="compra" value={{devolucion.id}}>Devolución: D{{devolucion.id}}</h5>
-            <button class="btn-close" type="button" data-bs-dismiss ="modal" aria-label="Close"></button>
-        </div>
-
-        <div class="modal-body">
-                <table class='table table-dark table striped'>
-                    <thead>
-                        <tr>
-                        <th scope="col">Concepto</th>
-                        <th scope="col">Monto/Descripción</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr>
-                            <th scope="col">Proyecto:</th>
-                            <th scope="col">{{devolucion.solicitud.proyecto.nombre}}</th>
-                        </tr>
-                        <tr>
-                            <th scope="col">Subproyecto:</th>
-                            <th scope="col">{{devolucion.solicitud.subproyecto.nombre}}</th>
-                        </tr>
-                        <tr>
-                            <th scope="col">Solicitud:</th>
-                            <th scope="col">{{devolucion.solicitud.folio}}</th>
-                        </tr>
-                        <tr>
-                            <th scope="col">Solicitante:</th>
-                            <th scope="col">{{devolucion.solicitud.staff.staff.first_name}} {{devolucion.solicitud.staff.staff.last_name}}</th>
-                        </tr>
-                        <tr>
-                            <th scope="col">Comentario:</th>
-                            <th scope="col">{%if devolucion.comentario %}{{devolucion.comentario}}{% else %} No hay comentario {% endif %}</th>
-                        </tr>
-
-                    </tbody>
-                </table>
-                {% if tipo_cambio %}
-                <p style="color:#3e92cc">Esta OC se realizó en dólares, su valor es estimado al tipo de cambio: {{tipo_cambio}}</p>
-                {% endif %}
-                <table class='table table-dark table-striped'>
-                    <thead>
-                        <tr>
-                            <th scope="col-3">#</th>
-                            <th scope="col-2">Código</th>
-                            <th scope="col-3">Artículos</th>
-                            <th scope="col-3">Cantidad</th>
-                            <th scope="col-3">P.U.</th>
-                            <th scope="col-3">Comentario</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                    {% for producto in productos %}
-                        <tr>
-                            <th scope="row"><img class='row-image' src="{{producto.producto.articulos.producto.producto.imageURL}}"></th>
-                            <td>{{producto.producto.articulos.producto.producto.codigo}}</td>
-                            <td>{{producto.producto.articulos.producto.producto.nombre}}</td>
-                            <td>{{producto.cantidad}}</td>
-                            <td>${{producto.producto.articulos.producto.price}}</td>
-                            <td>{{producto.comentario}}</td>
-                        </tr>
-                   {% endfor %}
-                   </tbody>
-                </table>
-        </div>
-
-        <!--<div class="modal-footer">
-            <form action="{% url 'cancelar-devolucion' devolucion.id %}" method=POST>
-                {% csrf_token %}
-                <h6>¿Cancelar la Devolución: D{{devolucion.id}}?</h6>
-                <button name="btnCancelar" class="btn btn-danger" type="submit">Cancelar</button>
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
-            </form>
-        </div>-->
-    </div>
-
-
-</script>
-
-{% endblock %}
-
-</body>
-</html>
+<div class="modal-footer">
+    <button type="button" class="sv-btn sv-btn-outline" data-bs-dismiss="modal">Cerrar</button>
+</div>
