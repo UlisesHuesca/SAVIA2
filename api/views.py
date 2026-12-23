@@ -1472,7 +1472,9 @@ def control_bancos_api(request, pk):
 def _resumen_salidas(salidas, fecha_inicio, fecha_fin, folio=None):
     from collections import Counter
 
+    # Mismo filtro de materiales que en Matriz_Salidas para ambas versiones.
     base = (salidas.order_by()
+            .filter(producto__articulos__producto__producto__servicio=False)
             .exclude(vale_salida__solicitud__distrito__nombre__in=[
                 'BRASIL', 'ALTAMIRA ALTERNATIVO', 'VH SECTOR 6', 'Yerod'])
             .exclude(vale_salida__folio__isnull=True)
@@ -1486,14 +1488,20 @@ def _resumen_salidas(salidas, fecha_inicio, fecha_fin, folio=None):
         zona_pk=F('vale_salida__solicitud__distrito_id'),
         material_pk=F('producto__articulos__producto__producto_id'),
         zona=F('vale_salida__solicitud__distrito__nombre'),
+        codigo=F('producto__articulos__producto__producto__codigo'),
         material=F('producto__articulos__producto__producto__nombre'))
         .annotate(n=Count('pk')))
-    distritos, materiales = Counter(), set()
-    total = sin_material = 0
+    distritos, materiales, codigos = Counter(), set(), set()
+    total = sin_material = sin_codigo = 0
     for grupo in grupos.iterator(chunk_size=256):
         n = grupo['n']
         total += n
         distritos[(grupo['zona'] or '').strip()] += n
+        codigo = (grupo['codigo'] or '').strip()
+        if codigo:
+            codigos.add(codigo)
+        else:
+            sin_codigo += n
         nombre = (grupo['material'] or '').strip()
         if nombre:
             materiales.add(nombre)
@@ -1503,6 +1511,7 @@ def _resumen_salidas(salidas, fecha_inicio, fecha_fin, folio=None):
     return dict(desde=fecha_inicio.isoformat(), hasta=fecha_fin.isoformat(),
                 unidad='líneas de salida por producto', cobertura='completa',
                 total_lineas=total, nombres_material_distintos=len(materiales),
+                codigos_material_distintos=len(codigos), sin_codigo=sin_codigo,
                 sin_material=sin_material, sin_distrito=sin_distrito,
                 distritos_anonimos=[
                     dict(grupo=f'Distrito {i}', lineas=n)
@@ -1515,7 +1524,8 @@ def _resumen_salidas(salidas, fecha_inicio, fecha_fin, folio=None):
 @permission_classes([IsAuthenticated])
 def resumen_salidas_api(request):
     from django.db import DatabaseError
-    from .serializers import FiltrosResumenSalidas, ResumenSalidasSerializer
+    from .serializers import (FiltrosResumenSalidas, ResumenSalidasSerializer,
+                              ResumenSalidasV2Serializer)
 
     if not request.user.has_perm('requisiciones.view_salidas'):
         return Response({'error': 'Acceso denegado.'}, status=403)
@@ -1525,11 +1535,14 @@ def resumen_salidas_api(request):
             or not filtros.is_valid()):
         return Response({'error': 'Indique de 1 a 31 días cerrados y un folio opcional válido.'},
                         status=400)
+    criterios = filtros.validated_data.copy()
+    version = criterios.pop('version', '1')
     try:
-        datos = _resumen_salidas(Salidas.objects.all(), **filtros.validated_data)
+        datos = _resumen_salidas(Salidas.objects.all(), **criterios)
     except (DatabaseError, TimeoutError):
         return Response({'error': 'Resumen no disponible.'}, status=503)
-    return Response(ResumenSalidasSerializer(datos).data)
+    salida = ResumenSalidasV2Serializer if version == '2' else ResumenSalidasSerializer
+    return Response(salida(datos).data)
 
 
 @api_view(["GET"])

@@ -404,6 +404,7 @@ class PagoControlBancosSerializer(serializers.ModelSerializer):
 
 
 class FiltrosResumenSalidas(serializers.Serializer):
+    version = serializers.ChoiceField(choices=('1', '2'), required=False)
     fecha_inicio = serializers.DateField(input_formats=['%Y-%m-%d'])
     fecha_fin = serializers.DateField(input_formats=['%Y-%m-%d'])
     folio = serializers.IntegerField(min_value=1, max_value=2147483647, required=False)
@@ -438,6 +439,11 @@ class ResumenSalidasSerializer(serializers.Serializer):
     sin_material = serializers.IntegerField()
     sin_distrito = serializers.IntegerField()
     distritos_anonimos = GrupoResumenSalidas(many=True)
+
+
+class ResumenSalidasV2Serializer(ResumenSalidasSerializer):
+    codigos_material_distintos = serializers.IntegerField()
+    sin_codigo = serializers.IntegerField()
 
 
 class ReporteSolicitudesSerializer(serializers.Serializer):
