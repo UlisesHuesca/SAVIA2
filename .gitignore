@@ -8,7 +8,7 @@ assert/
 errors.log.save
 *.log
 .env
-*.sql
+/*.sql
 savia2_antesdeborrarfacturas
 *.pyc
 __pycache__/
@@ -22,9 +22,10 @@ temp_qr.png
 
 # Archivos compilados
 **/migrations/_pycache_/
-/SAVIA_liquidacion_creditos.patch
+/*.patch
 # Testing local de notas de crédito
 /testing_creditos.py
+/retiro.py
 # ==========================================
 # SAVIA - Auditorías locales de seguridad
 # ==========================================

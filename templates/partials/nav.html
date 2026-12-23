@@ -501,6 +501,11 @@ button.sv-navbar-icon-link {
                 <span class="sv-navbar-brand-text d-none d-lg-flex"><strong>SAVIA</strong><small>{% if request.empresa_portal == "YEROD" %}Yerod{% else %}Vordcab{% endif %}</small></span>
             </a>
             <ul class="navbar-nav flex-row align-items-center sv-navbar-context">
+                {% load savia_ia %}
+                {% permite_ia request as mostrar_ia %}
+                {% if mostrar_ia %}
+                <li class="nav-item"><a class="nav-link sv-navbar-link" href="{% url 'ia:chat' %}">SAVIA BI</a></li>
+                {% endif %}
                 <li class="nav-item d-none d-md-block">
                     <a class="nav-link sv-navbar-link" href="{% url 'dashboard-index' %}"><i class="fa-solid fa-house"></i><span>Dashboard</span></a>
                 </li>

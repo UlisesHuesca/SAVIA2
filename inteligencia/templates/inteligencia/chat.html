@@ -1,0 +1,58 @@
+{% extends "partials/base.html" %}
+{% load static %}
+{% block title %}SAVIA BI · Almacén{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{% static 'inteligencia/chat.css' %}?v=224">
+<main id="sia">
+  {{ herramientas|json_script:"cat-ia" }}
+  {{ favorito|json_script:"saved-ia" }}
+  <div class="workspace">
+    <header><div><small>SAVIA BI / ALMACÉN</small><h1>Salidas de materiales</h1></div><b>{{ alcance }} · {{ rol }}</b></header>
+    <form id="ia-form" method="post" action="{% url 'ia:mensajes' %}" data-token="{{ token }}" autocomplete="off">
+      {% csrf_token %}
+      <fieldset id="ia-controls">
+        <div class="ia-fav">
+          <strong>★ Mi tablero favorito</strong>
+          <small id="ia-favorite"></small>
+          <button type="button" id="ia-save" disabled>Guardar favorito</button>
+        </div>
+        <label>Herramienta<select id="ia-tool" required><option value="">Seleccionar herramienta</option>
+        {% for k,h in herramientas.items %}<option value="{{ k }}">{{ h.nombre }}</option>{% endfor %}</select></label>
+        <p id="ia-help"></p>
+        <label>Medida<select required id="ia-key" disabled></select></label>
+        <label>Visualización<select required id="ia-chart" disabled></select></label>
+        <hr>
+        <label>Periodo<select required id="ia-range"><option value="">Elegir periodo</option>
+        <option value="custom">Personalizado</option>
+        {% for nombre, desde, hasta in periodos %}<option value="{{ desde }}/{{ hasta }}">{{ nombre }}</option>{% endfor %}</select></label>
+        <label>Desde<input id="ia-start" type="date" required max="{{ ayer }}"></label>
+        <label>Hasta<input id="ia-end" type="date" required max="{{ ayer }}"></label>
+        <small>Hasta un año de días cerrados</small>
+        <button type="submit" id="ia-run" disabled>Agregar al tablero</button>
+        <small id="ia-count" aria-live="polite"></small>
+        <button type="button" id="ia-restore" disabled>Recuperar favorito</button>
+        <small>Recuperar aplica el periodo elegido a todas las tarjetas del favorito.</small>
+      </fieldset>
+    </form>
+    <div class="ia-board">
+      <div role="status" id="ia-status"></div>
+      <div id="ia-out"></div>
+      <div id="ia-selection" aria-live="polite"></div>
+      <div id="ia-grid" role="region" aria-label="Gráficos del tablero"></div>
+      <div id="ia-insights" aria-live="polite"></div>
+      <div id="ia-executive" hidden>
+        <div class="ia-prompt">
+          <div><h2>Análisis ejecutivo</h2>
+            <p>Al pulsar el botón, OpenAI recibirá los periodos e indicadores agregados de las tarjetas, incluidos los importes visibles. No se envían nombres ni folios. La consulta consume tokens.</p>
+          </div>
+          <button type="button" id="ia-analyze" disabled>✦ Analizar con IA</button>
+        </div>
+        <div id="ia-progress" role="status"></div>
+        <div id="ia-report" aria-live="polite"></div>
+      </div>
+    </div>
+  </div>
+  <dialog id="ia-detail" aria-label="Materiales del activo"><button type="button" onclick="this.parentElement.close()">Cerrar</button><div id="ia-body"></div></dialog>
+</main>
+<script defer src="{% static 'inteligencia/chat.js' %}?v=224"></script>
+{% endblock %}
