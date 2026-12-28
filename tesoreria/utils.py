@@ -1,4 +1,5 @@
 import fitz  # PyMuPDF
+import logging
 import re
 import PyPDF2
 import os
@@ -7,7 +8,7 @@ from io import BytesIO
 
 
 from django.db.models import (Exists, OuterRef, Case, When, Value, CharField, BooleanField, Q, Subquery,)
-from django.http import HttpResponse
+from django.http import HttpResponse, FileResponse
 from django.utils import timezone
 
 from datetime import date, datetime
@@ -25,6 +26,86 @@ from viaticos.models import Viaticos_Factura
 
 
 # generar_pdf_nueva
+
+logger = logging.getLogger(__name__)
+
+
+def _zip_write_field(zip_file, file_field, arcname, contexto, stats):
+    if not file_field or not getattr(file_field, "name", ""):
+        stats["zip_omitido"] += 1
+        print(f"  [ZIP][OMITIDO]   {contexto}: campo vacío")
+        return False
+    path = file_field.path
+    if not os.path.exists(path):
+        stats["zip_faltante"] += 1
+        print(f"  [ZIP][FALTANTE]  {contexto}: no existe -> {path}")
+        return False
+    try:
+        zip_file.write(path, arcname)
+        stats["zip_ok"] += 1
+        print(f"  [ZIP][OK]        {contexto}: {arcname}")
+        return True
+    except Exception as e:
+        stats["zip_error"] += 1
+        print(f"  [ZIP][ERROR]     {contexto}: {e}")
+        return False
+
+
+def _intentar_cfdi_zip(zip_file, factura, file_field, carpeta, tipo, stats, contexto):
+    if not file_field:
+        stats["cfdi_omitido"] += 1
+        print(f"  [CFDI][OMITIDO]  {contexto}: sin FileField XML")
+        return None
+    try:
+        gen_path = agregar_cfdi_zip(zip_file, factura, file_field, carpeta, tipo)
+        stats["cfdi_ok"] += 1
+        print(f"  [CFDI][OK]       {contexto}")
+        return gen_path
+    except FileNotFoundError as e:
+        stats["cfdi_faltante"] += 1
+        print(f"  [CFDI][FALTANTE] {contexto}: {e}")
+        return None
+    except Exception as e:
+        stats["cfdi_error"] += 1
+        print(f"  [CFDI][ERROR]    {contexto}: {e}")
+        return None
+
+
+def _extraer_xml_safe(datos_xml_lista, file_field, folio_doc, fecha, distrito,
+                      beneficiario, gen_path, factura, stats, contexto):
+    if not file_field or not getattr(file_field, "name", ""):
+        stats["xml_omitido"] += 1
+        print(f"  [XML][OMITIDO]   {contexto}: sin archivo XML")
+        return
+    path = file_field.path
+    if not os.path.exists(path):
+        stats["xml_faltante"] += 1
+        print(f"  [XML][FALTANTE]  {contexto}: no existe -> {path}")
+        return
+    try:
+        dato = extraer_datos_xml_carpetas(
+            path, folio_doc, fecha, distrito, beneficiario, gen_path, factura
+        )
+        datos_xml_lista.append(dato)
+        stats["xml_ok"] += 1
+        print(f"  [XML][OK]        {contexto} -> {folio_doc}")
+    except Exception as e:
+        stats["xml_error"] += 1
+        print(f"  [XML][ERROR]     {contexto}: {e}")
+
+
+def _intentar_evidencias_zip(zip_file, obj, carpeta, stats, contexto):
+    try:
+        agregar_evidencias_zip(zip_file, obj, carpeta)
+        stats["evid_ok"] += 1
+        print(f"  [EVID][OK]       {contexto}")
+    except FileNotFoundError as e:
+        stats["evid_faltante"] += 1
+        print(f"  [EVID][FALTANTE] {contexto}: {e}")
+    except Exception as e:
+        stats["evid_error"] += 1
+        print(f"  [EVID][ERROR]    {contexto}: {e}")
+
 
 
 # extraer_datos_xml_carpetas
@@ -121,10 +202,8 @@ def extraer_datos_xml_carpetas(xml_file, folio, fecha_subida, distrito, benefici
 
 
 def encontrar_variables(texto):
-    # Diccionario para almacenar los valores extraídos
     variables = {}
 
-    # Definir los patrones de regex para cada variable
     patrones = {
         'fecha_valor': r'Fecha valor:\s*(\d{2}/\d{2}/\d{4})',
         'fecha': r'Fecha de aplicación:\s*(\d{2}/\d{2}/\d{4})', #r'Fecha de creación:\s*(\d{2}/\d{2}/\d{4})',
@@ -169,7 +248,6 @@ def encontrar_variables(texto):
 def limpiar_importe(importe_str):
     if not importe_str:
         return None
-    # Eliminar símbolos monetarios, letras y comas
     limpio = re.sub(r"[^\d.]", "", importe_str)
     return limpio
 
@@ -192,7 +270,6 @@ def encontrar_variables_bloques(bloques):
     datos = {}
     cuentas_encontradas = []
 
-    # Convertimos a lista de dicts para más claridad
     bloques_struct = [
         {
             'x0': b[0],
@@ -208,7 +285,6 @@ def encontrar_variables_bloques(bloques):
         texto = bloque['text']
         y_centro = (bloque['y0'] + bloque['y1']) / 2
 
-        # Buscar valores alineados a la derecha en la misma línea (±2 puntos de tolerancia)
         def buscar_valor_y_mayor_x(etiqueta_y):
             candidatos = [
                 b for b in bloques_struct
@@ -234,9 +310,7 @@ def encontrar_variables_bloques(bloques):
             valor = buscar_valor_y_mayor_x(y_centro)
             if valor:
                 datos['fecha'] = convertir_fecha_larga(valor)
-                #match = re.search(r"(\d{1,2} de \w+ de \d{4})", valor)
-                #if match:
-                #    datos['fecha'] = match.group(1)
+
 
     if len(cuentas_encontradas) >= 2:
         datos['cuenta_retiro'] = cuentas_encontradas[0]
@@ -289,17 +363,13 @@ def extraer_texto_pdf_prop(file_field):
                 texto += lector_pdf.pages[pagina].extract_text()
         return texto
     except FileNotFoundError:
-        # Maneja la situación cuando el archivo no se encuentra
         return "Archivo no encontrado"
     except Exception as e:
-        # Maneja cualquier otra excepción que pueda ocurrir
         return f"Error al leer el archivo: {str(e)}"
 
 def agregar_cfdi_zip(zip_file, factura, xml, carpeta, tipo):
-    #Las importaciones de las funciones de generación de PDF se hacen dentro de la función para evitar problemas de importación circular.
-    # ------------------------------------------------------------------
+
     from gastos.views import crear_pdf_cfdi_buffer
-    # -----------------------------------------------------------------
     if not xml:
         return None
 
@@ -334,10 +404,7 @@ def agregar_cfdi_zip(zip_file, factura, xml, carpeta, tipo):
 
 
 def agregar_evidencias_zip(zip_file, documento, carpeta):
-    """
-    Agrega al ZIP las evidencias de categoría
-    'Soporte Administrativo' relacionadas con el documento.
-    """
+
 
     evidencias = documento.evidencias.filter(categoria__nombre="Soporte Administrativo")
 
@@ -353,7 +420,6 @@ def agregar_evidencias_zip(zip_file, documento, carpeta):
 
         ruta_zip = os.path.join(carpeta, "SOPORTE_ADMINISTRATIVO", nombre_archivo).replace("\\", "/")
 
-        # Evitar archivos duplicados dentro de la misma carpeta
         if ruta_zip in zip_file.NameToInfo:
             continue
 
@@ -363,144 +429,272 @@ def agregar_evidencias_zip(zip_file, documento, carpeta):
 
 
 def descargar_documentos_pagos(pagos):
-    #Las importaciones de las funciones de generación de PDF se hacen dentro de la función para evitar problemas de importación circular.
-    # ------------------------------------------------------------------
+
     from gastos.views import render_pdf_gasto, generar_pdf_vale_rosa
     from viaticos.views import generar_pdf_viatico
     from compras.views import generar_pdf_nueva
-    # ------------------------------------------------------------------
     zip_buffer = BytesIO()
     datos_xml_lista = []
     processed_docs = set()
 
-    with zipfile.ZipFile(zip_buffer, 'w') as zip_file:
+    stats = {
+            "pagos_procesados": 0,
+            "zip_ok": 0, "zip_faltante": 0, "zip_error": 0, "zip_omitido": 0,
+            "xml_ok": 0, "xml_faltante": 0, "xml_error": 0, "xml_omitido": 0,
+            "cfdi_ok": 0, "cfdi_faltante": 0, "cfdi_error": 0, "cfdi_omitido": 0,
+            "evid_ok": 0, "evid_faltante": 0, "evid_error": 0,
+            "pdf_mem_ok": 0, "pdf_mem_error": 0,
+        }
 
+    print("\n" + "=" * 72)
+    print("DESCARGA DE DOCUMENTOS - DIAGNÓSTICO")
+    print("=" * 72)
+    with zipfile.ZipFile(zip_buffer, 'w') as zip_file:
         for pago in pagos:
+            stats["pagos_procesados"] += 1
             carpeta = None
+            # ------------------------------------------------------------
+            # GASTO
+            # ------------------------------------------------------------
             if pago.gasto:
                 gasto = pago.gasto
                 carpeta = f'{pago.pagado_real}_GASTO_{gasto.folio}_{gasto.distrito.nombre}'
-                    
                 for factura in gasto.facturas.all():
                     if not factura.archivo_xml:
                         continue
-                    beneficiario = factura.solicitud_gasto.colaborador.staff.staff.first_name + ' ' + factura.solicitud_gasto.colaborador.staff.staff.last_name  if factura.solicitud_gasto.colaborador else factura.solicitud_gasto.staff.staff.staff.first_name + ' ' + factura.solicitud_gasto.staff.staff.staff.last_name
-                    fecha_subida = factura.fecha_subida.astimezone(tz=None).replace(tzinfo=None) if factura.fecha_subida else 'No disponible'
-                 
-                    gen_path = agregar_cfdi_zip(zip_file, factura, factura.archivo_xml, carpeta, "GASTO")
-                    datos_xml_lista.append(extraer_datos_xml_carpetas(factura.archivo_xml.path,f"G{gasto.folio}",fecha_subida, gasto.distrito.nombre, beneficiario,
-                                                                      gen_path, factura))
-                
-                #Formato de PDF del gasto, solo se genera una vez por gasto, no por factura
+                    sg = factura.solicitud_gasto
+                    if sg:
+                        if sg.colaborador and getattr(sg.colaborador, "staff", None):
+                            beneficiario = (
+                                f"{sg.colaborador.staff.staff.first_name} "
+                                f"{sg.colaborador.staff.staff.last_name}"
+                            )
+                        elif getattr(sg, "staff", None):
+                            beneficiario = (
+                                f"{sg.staff.staff.staff.first_name} "
+                                f"{sg.staff.staff.staff.last_name}"
+                            )
+                        else:
+                            beneficiario = "No disponible"
+                    else:
+                        beneficiario = "No disponible"
+                    fecha_subida = (
+                        factura.fecha_subida.astimezone(tz=None).replace(tzinfo=None)
+                        if factura.fecha_subida else "No disponible"
+                    )
+                    contexto = f"Pago {pago.id} / Factura {factura.id} (GASTO)"
+                    gen_path = _intentar_cfdi_zip(
+                        zip_file, factura, factura.archivo_xml, carpeta, "GASTO",
+                        stats, contexto,
+                    )
+                    _extraer_xml_safe(
+                        datos_xml_lista, factura.archivo_xml,
+                        f"G{gasto.folio}", fecha_subida, gasto.distrito.nombre,
+                        beneficiario, gen_path or "NA", factura,
+                        stats, contexto,
+                    )
                 if gasto.id not in processed_docs:
-                    pdf_buf = render_pdf_gasto(gasto.id)
-                    zip_file.writestr(os.path.join(carpeta, f'GASTO_{gasto.folio}.pdf'), pdf_buf.getvalue())
+                    try:
+                        pdf_buf = render_pdf_gasto(gasto.id)
+                        zip_file.writestr(
+                            os.path.join(carpeta, f'GASTO_{gasto.folio}.pdf'),
+                            pdf_buf.getvalue(),
+                        )
+                        stats["pdf_mem_ok"] += 1
+                        print(f"  [PDF][OK]        Gasto {gasto.folio} generado en memoria")
+                    except Exception as e:
+                        stats["pdf_mem_error"] += 1
+                        print(f"  [PDF][ERROR]     Gasto {gasto.folio}: {e}")
                     processed_docs.add(gasto.id)
-                
-                # Generar y agregar vales rosa aprobados
                 for vale in gasto.vales_rosa.filter(esta_aprobado=True):
-                    pdf_vale_buf = generar_pdf_vale_rosa(vale.id)
-
-                    nombre_archivo = f"VALE_{vale.color}_{vale.id}_GASTO_{gasto.folio}.pdf"
-
-                    zip_file.writestr(os.path.join(carpeta, "VALES_", nombre_archivo),pdf_vale_buf.getvalue())
-
-                    zip_file.writestr(f"GENERAL_VALES_/{nombre_archivo}", pdf_vale_buf.getvalue())
-            
-                agregar_evidencias_zip(zip_file, gasto, carpeta)
+                    try:
+                        pdf_vale_buf = generar_pdf_vale_rosa(vale.id)
+                        nombre_archivo = f"VALE_{vale.color}_{vale.id}_GASTO_{gasto.folio}.pdf"
+                        zip_file.writestr(
+                            os.path.join(carpeta, "VALES_", nombre_archivo),
+                            pdf_vale_buf.getvalue(),
+                        )
+                        zip_file.writestr(
+                            f"GENERAL_VALES_/{nombre_archivo}",
+                            pdf_vale_buf.getvalue(),
+                        )
+                        stats["pdf_mem_ok"] += 1
+                    except Exception as e:
+                        stats["pdf_mem_error"] += 1
+                        print(f"  [VALE][ERROR]    Gasto {gasto.folio} / Vale {vale.id}: {e}")
+                _intentar_evidencias_zip(zip_file, gasto, carpeta, stats, f"Gasto {gasto.folio}")
+            # ------------------------------------------------------------
+            # OC
+            # ------------------------------------------------------------
             elif pago.oc:
                 oc = pago.oc
                 carpeta = f'{pago.pagado_real}_COMPRA_{oc.folio}_{oc.req.orden.distrito.nombre}'
-                    
                 for factura in oc.facturas.all():
                     if not factura.factura_xml:
                         continue
-                  
-                    gen_path = agregar_cfdi_zip(zip_file, factura, factura.factura_xml, carpeta,"COMPRA")
-
-                    datos_xml_lista.append(extraer_datos_xml_carpetas(factura.factura_xml.path, f"OC{oc.folio}", factura.fecha_subido, oc.req.orden.distrito.nombre, "NA",
-                                                                      gen_path, factura))
-
+                    contexto = f"Pago {pago.id} / Factura {factura.id} (COMPRA)"
+                    gen_path = _intentar_cfdi_zip(
+                        zip_file, factura, factura.factura_xml, carpeta, "COMPRA",
+                        stats, contexto,
+                    )
+                    _extraer_xml_safe(
+                        datos_xml_lista, factura.factura_xml,
+                        f"OC{oc.folio}", factura.fecha_subido,
+                        oc.req.orden.distrito.nombre, "NA",
+                        gen_path or "NA", factura,
+                        stats, contexto,
+                    )
                     for complemento in factura.complementos.all():
-                        if complemento.complemento_pdf:     #Encarpeta el complemento_pdf
-                            complemento_file_name = os.path.basename(complemento.complemento_pdf.path)
-                            zip_file.write(complemento.complemento_pdf.path, os.path.join(carpeta, complemento_file_name))
-                        if complemento.complemento_xml:     #Encarpeta el complemento_xml
-                            complemento_file_name = os.path.basename(complemento.complemento_xml.path)
-                            zip_file.write(complemento.complemento_xml.path, os.path.join(carpeta, complemento_file_name))
+                        if complemento.complemento_pdf:
+                            nombre = os.path.basename(complemento.complemento_pdf.path)
+                            _zip_write_field(
+                                zip_file, complemento.complemento_pdf,
+                                os.path.join(carpeta, nombre),
+                                f"Pago {pago.id} / Complemento {complemento.id} PDF",
+                                stats,
+                            )
+                        if complemento.complemento_xml:
+                            nombre = os.path.basename(complemento.complemento_xml.path)
+                            _zip_write_field(
+                                zip_file, complemento.complemento_xml,
+                                os.path.join(carpeta, nombre),
+                                f"Pago {pago.id} / Complemento {complemento.id} XML",
+                                stats,
+                            )
                 if oc.id not in processed_docs:
-                    pdf_buf = generar_pdf_nueva(oc)
-                    zip_file.writestr(os.path.join(carpeta, f'OC_{oc.folio}.pdf'), pdf_buf.getvalue())
+                    try:
+                        pdf_buf = generar_pdf_nueva(oc)
+                        zip_file.writestr(
+                            os.path.join(carpeta, f'OC_{oc.folio}.pdf'),
+                            pdf_buf.getvalue(),
+                        )
+                        stats["pdf_mem_ok"] += 1
+                        print(f"  [PDF][OK]        OC {oc.folio} generada en memoria")
+                    except Exception as e:
+                        stats["pdf_mem_error"] += 1
+                        print(f"  [PDF][ERROR]     OC {oc.folio}: {e}")
                     processed_docs.add(oc.id)
-                    # 🚀 Incluir los complementos de pago relacionados en la misma carpeta
-
-                agregar_evidencias_zip(zip_file, oc, carpeta)
-
+                _intentar_evidencias_zip(zip_file, oc, carpeta, stats, f"OC {oc.folio}")
+            # ------------------------------------------------------------
+            # VIÁTICO
+            # ------------------------------------------------------------
             elif pago.viatico:
                 viatico = pago.viatico
                 carpeta = f'{pago.pagado_real}_VIATICO_{viatico.folio}_{viatico.distrito.nombre}'
-                    
                 for factura in viatico.facturas.all():
                     if not factura.factura_xml:
                         continue
-
-                    beneficiario = factura.solicitud_viatico.colaborador.staff.staff.first_name + ' ' + factura.solicitud_viatico.colaborador.staff.staff.last_name  if factura.solicitud_viatico.colaborador else factura.solicitud_viatico.staff.staff.staff.first_name + ' ' + factura.solicitud_viatico.staff.staff.staff.last_name
-                    fecha_subida = factura.fecha_subido.astimezone(tz=None).replace(tzinfo=None) if factura.fecha_subido else 'No disponible' # Formato YYYY-MM-DD
-                    gen_path = agregar_cfdi_zip(zip_file, factura, factura.factura_xml, carpeta, "VIATICO")
-
-                    datos_xml_lista.append(extraer_datos_xml_carpetas(factura.factura_xml.path, f"V{viatico.folio}", fecha_subida, viatico.distrito.nombre, beneficiario, 
-                                                                      gen_path, factura))
-                    
-                if viatico.id not in processed_docs:
-                    pdf_buf = generar_pdf_viatico(viatico.id)
-                    zip_file.writestr(os.path.join(carpeta, f'VIATICO_{viatico.folio}.pdf'), pdf_buf.getvalue())
-                    processed_docs.add(viatico.id)
-
-                # Generar y agregar vales aprobados relacionados al viático
-                for vale in viatico.vales_rosa_viatico.filter(esta_aprobado=True):
-                    pdf_vale_buf = generar_pdf_vale_rosa(vale.id)
-
-                    tipo_vale = "AZUL" if vale.color == "azul" else "ROSA"
-                    nombre_archivo = f"VALE_{tipo_vale}_{vale.id}_VIATICO_{viatico.folio}.pdf"
-
-                    zip_file.writestr(
-                        os.path.join(carpeta, "VALES", nombre_archivo),
-                        pdf_vale_buf.getvalue()
+                    sv = factura.solicitud_viatico
+                    if sv:
+                        if sv.colaborador and getattr(sv.colaborador, "staff", None):
+                            beneficiario = (
+                                f"{sv.colaborador.staff.staff.first_name} "
+                                f"{sv.colaborador.staff.staff.last_name}"
+                            )
+                        elif getattr(sv, "staff", None):
+                            beneficiario = (
+                                f"{sv.staff.staff.staff.first_name} "
+                                f"{sv.staff.staff.staff.last_name}"
+                            )
+                        else:
+                            beneficiario = "No disponible"
+                    else:
+                        beneficiario = "No disponible"
+                    fecha_subida = (
+                        factura.fecha_subido.astimezone(tz=None).replace(tzinfo=None)
+                        if factura.fecha_subido else "No disponible"
                     )
-
-                    zip_file.writestr(f"GENERAL_VALES/{nombre_archivo}", pdf_vale_buf.getvalue())
-
-                agregar_evidencias_zip(zip_file, viatico, carpeta)
+                    contexto = f"Pago {pago.id} / Factura {factura.id} (VIÁTICO)"
+                    gen_path = _intentar_cfdi_zip(
+                        zip_file, factura, factura.factura_xml, carpeta, "VIATICO",
+                        stats, contexto,
+                    )
+                    _extraer_xml_safe(
+                        datos_xml_lista, factura.factura_xml,
+                        f"V{viatico.folio}", fecha_subida,
+                        viatico.distrito.nombre, beneficiario,
+                        gen_path or "NA", factura,
+                        stats, contexto,
+                    )
+                if viatico.id not in processed_docs:
+                    try:
+                        pdf_buf = generar_pdf_viatico(viatico.id)
+                        zip_file.writestr(
+                            os.path.join(carpeta, f'VIATICO_{viatico.folio}.pdf'),
+                            pdf_buf.getvalue(),
+                        )
+                        stats["pdf_mem_ok"] += 1
+                        print(f"  [PDF][OK]        Viático {viatico.folio} generado en memoria")
+                    except Exception as e:
+                        stats["pdf_mem_error"] += 1
+                        print(f"  [PDF][ERROR]     Viático {viatico.folio}: {e}")
+                    processed_docs.add(viatico.id)
+                for vale in viatico.vales_rosa_viatico.filter(esta_aprobado=True):
+                    try:
+                        pdf_vale_buf = generar_pdf_vale_rosa(vale.id)
+                        tipo_vale = "AZUL" if vale.color == "azul" else "ROSA"
+                        nombre_archivo = f"VALE_{tipo_vale}_{vale.id}_VIATICO_{viatico.folio}.pdf"
+                        zip_file.writestr(
+                            os.path.join(carpeta, "VALES", nombre_archivo),
+                            pdf_vale_buf.getvalue(),
+                        )
+                        zip_file.writestr(
+                            f"GENERAL_VALES/{nombre_archivo}",
+                            pdf_vale_buf.getvalue(),
+                        )
+                        stats["pdf_mem_ok"] += 1
+                    except Exception as e:
+                        stats["pdf_mem_error"] += 1
+                        print(f"  [VALE][ERROR]    Viático {viatico.folio} / Vale {vale.id}: {e}")
+                _intentar_evidencias_zip(zip_file, viatico, carpeta, stats, f"Viático {viatico.folio}")
+            # ------------------------------------------------------------
+            # COMPROBANTE DE PAGO (archivo en disco)
+            # ------------------------------------------------------------
             if pago.comprobante_pago and carpeta is not None:
                 fecha_pago = pago.pagado_real.strftime('%Y-%m-%d') if pago.pagado_real else 'SIN_FECHA'
                 if pago.gasto:
                     folio = f'G{pago.gasto.folio}'
                     if pago.gasto.colaborador:
-                        pago_nombre = f'{pago.gasto.colaborador.staff.staff.first_name}_{pago.gasto.colaborador.staff.staff.last_name}'
+                        pago_nombre = (
+                            f'{pago.gasto.colaborador.staff.staff.first_name}_'
+                            f'{pago.gasto.colaborador.staff.staff.last_name}'
+                        )
                     else:
-                        pago_nombre = f'{pago.gasto.staff.staff.staff.first_name}_{pago.gasto.staff.staff.staff.last_name}'
+                        pago_nombre = (
+                            f'{pago.gasto.staff.staff.staff.first_name}_'
+                            f'{pago.gasto.staff.staff.staff.last_name}'
+                        )
                 elif pago.oc:
                     folio = f'OC{oc.folio}'
                     pago_nombre = f'{pago.oc.proveedor.nombre.razon_social}'
                 elif pago.viatico:
                     folio = f'V{viatico.folio}'
                     if pago.viatico.colaborador:
-                        pago_nombre = f'{pago.viatico.colaborador.staff.staff.first_name}_{pago.viatico.colaborador.staff.staff.last_name}'
+                        pago_nombre = (
+                            f'{pago.viatico.colaborador.staff.staff.first_name}_'
+                            f'{pago.viatico.colaborador.staff.staff.last_name}'
+                        )
                     else:
-                        pago_nombre = f'{pago.viatico.staff.staff.staff.first_name}_{pago.viatico.staff.staff.staff.last_name}'
-                    
+                        pago_nombre = (
+                            f'{pago.viatico.staff.staff.staff.first_name}_'
+                            f'{pago.viatico.staff.staff.staff.last_name}'
+                        )
+                else:
+                    folio = "SIN_FOLIO"
+                    pago_nombre = "SIN_NOMBRE"
                 monto = f"{pago.monto:.2f}".replace('.', '_')
                 nuevo_nombre = f'{fecha_pago}_{folio}_{pago_nombre}_{monto}'
-                    
-                zip_file.write(pago.comprobante_pago.path, os.path.join(carpeta, f'{nuevo_nombre}.pdf'))
-            
+                _zip_write_field(
+                    zip_file, pago.comprobante_pago,
+                    os.path.join(carpeta, f'{nuevo_nombre}.pdf'),
+                    f"Pago {pago.id} / Comprobante",
+                    stats,
+                )
 
-        # Excel de resumen: fuera del for, dentro del with.
         output = BytesIO()
         wb = Workbook()
         ws = wb.active
         ws.title = "Resumen XML"
-
         columnas = [
             'Distrito', 'Folio', 'Fecha subida',
             'Fecha factura', 'Razón Social',
@@ -509,35 +703,42 @@ def descargar_documentos_pagos(pagos):
             'Método de Pago',
             'Receptor (Empresa) Nombre',
             'Beneficiario', 'Archivo',
-            'Tipo de Documento'
-            #'EstadoSAT', 'Fecha Validación SAT',
+            'Tipo de Documento',
         ]
-
         ws.append(columnas)
-
         for dato in datos_xml_lista:
             ws.append([dato.get(col, '') for col in columnas])
-
         for row in range(2, ws.max_row + 1):
-            ws[f"G{row}"].number_format = (
-                numbers.FORMAT_CURRENCY_USD_SIMPLE
-            )
-
+            ws[f"G{row}"].number_format = numbers.FORMAT_CURRENCY_USD_SIMPLE
         wb.save(output)
-
         zip_file.writestr("GENERAL_XMLs/reporte_facturas.xlsx", output.getvalue())
+
+
+    print("-" * 72)
+    print("RESUMEN DESCARGA DE DOCUMENTOS")
+    print(f"  Pagos procesados       : {stats['pagos_procesados']}")
+    print(f"  ZIP archivos OK        : {stats['zip_ok']}")
+    print(f"  ZIP archivos faltantes : {stats['zip_faltante']}")
+    print(f"  ZIP archivos error     : {stats['zip_error']}")
+    print(f"  CFDI zip OK            : {stats['cfdi_ok']} | faltante: {stats['cfdi_faltante']} | error: {stats['cfdi_error']} | omitido: {stats['cfdi_omitido']}")
+    print(f"  XML extraídos OK       : {stats['xml_ok']} | faltante: {stats['xml_faltante']} | error: {stats['xml_error']} | omitido: {stats['xml_omitido']}")
+    print(f"  Evidencias OK          : {stats['evid_ok']} | faltante: {stats['evid_faltante']} | error: {stats['evid_error']}")
+    print(f"  PDFs en memoria OK     : {stats['pdf_mem_ok']} | error: {stats['pdf_mem_error']}")
+    print("=" * 72)
 
     zip_buffer.seek(0)
 
-    response = HttpResponse(zip_buffer,content_type='application/zip')
-    response.set_cookie('descarga_iniciada','true',max_age=20)
-    response['Content-Disposition'] = ('attachment; filename=pagos.zip')
-
+    response = FileResponse(
+        zip_buffer,
+        as_attachment=True,
+        filename='pagos.zip',
+        content_type='application/zip',
+    )
+    response.set_cookie('descarga_iniciada', 'true', max_age=20)
     return response
 
 
 def anotar_estado_documental_pagos(pagos):
-    #Se importan los modelos necesarios dentro de la función para evitar problemas de importación circular.
     from .models import Facturas
 
     vales_gasto_aprobados = ValeRosa.objects.filter(
@@ -649,3 +850,4 @@ def anotar_estado_documental_pagos(pagos):
             ),
         )
     )
+

@@ -108,6 +108,7 @@ import logging
 from PyPDF2 import PdfMerger
 from reportlab.platypus import (SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image, KeepTogether, HRFlowable,)
 from reportlab.lib.styles import ParagraphStyle
+from urllib.parse import urlencode, quote
 
 #Para conectar con API del SAT
 from zeep import Client
@@ -1917,44 +1918,58 @@ def matriz_pagos(request):
                             
            
             return convert_excel_matriz_pagos_xlsxwriter(pagos_excel, devoluciones_oc=devoluciones_oc,)
+        
         elif 'btnReporteXML' in request.POST:
+            fecha_inicio_raw = (request.POST.get('fecha_inicio') or request.GET.get('start_date') or '').strip()
+            fecha_fin_raw = (request.POST.get('fecha_fin') or request.GET.get('end_date') or '').strip()
+
             try:
-                fecha_inicio = parse_date(request.POST.get('fecha_inicio') or '')
-                fecha_fin = parse_date(request.POST.get('fecha_fin') or '')
+                fecha_inicio = parse_date(fecha_inicio_raw) if fecha_inicio_raw else None
+                fecha_fin = parse_date(fecha_fin_raw) if fecha_fin_raw else None
             except ValueError:
                 messages.error(request, 'Revisa las fechas del reporte XML.')
                 return redirect('matriz-pagos')
 
-            folio = request.POST.get('folio', '').strip()
+            if not (fecha_inicio and fecha_fin):
+                messages.warning(
+                    request,
+                    'Para generar el reporte XML primero debes ingresar un rango de fechas (Desde y Hasta). '
+                    'NOTA IMPORTANTE: Si el rango de fechas es demasiado amplio, el sistema puede no completar '
+                    'el reporte, por lo cual se recomienda como máximo un mes.'
+                )
+                return redirect(request.get_full_path())
+
+            if fecha_inicio > fecha_fin:
+                messages.error(request, 'La fecha inicial debe ser anterior o igual a la final.')
+                return redirect('matriz-pagos')
+
+            folio = (request.POST.get('folio') or request.GET.get('folio') or '').strip()
             if folio and (not folio.isdecimal() or len(folio) > 10 or int(folio) > 2147483647):
                 messages.error(request, 'Ingresa un folio numérico o deja el campo vacío.')
                 return redirect('matriz-pagos')
+            pagos_reporte = pagos
 
+            tesorero_id = request.POST.get('tesorero')
+            if tesorero_id:
+                pagos_reporte = pagos_reporte.filter(tesorero_id=tesorero_id)
+
+            distrito_id = request.POST.get('distrito')
             es_matriz = usuario.distritos.nombre == 'MATRIZ' and not usuario.tipo.documentos
-            if es_matriz:
-                pagos = Pago.objects.filter(hecho=True, eliminado=False)
-                distrito_id = request.POST.get('distrito')
-                tesorero_id = request.POST.get('tesorero')
-                if tesorero_id:
-                    pagos = pagos.filter(tesorero_id=tesorero_id)
-            else:
-                pagos = pagos.filter(hecho=True)
-                distrito_id = usuario.distritos_id
-
-            if distrito_id:
-                pagos = pagos.filter(
+            if es_matriz and distrito_id:
+                pagos_reporte = pagos_reporte.filter(
                     Q(gasto__distrito_id=distrito_id) |
                     Q(oc__req__orden__distrito_id=distrito_id) |
                     Q(viatico__distrito_id=distrito_id)
                 )
 
             if folio:
-                pagos = pagos.filter(Q(gasto__folio=folio) | Q(oc__folio=folio) | Q(viatico__folio=folio))
-            
-            if fecha_inicio or fecha_fin:
-                if fecha_inicio and fecha_fin and fecha_inicio > fecha_fin:
-                    messages.error(request, 'La fecha inicial debe ser anterior o igual a la final.')
-                    return redirect('matriz-pagos')
+                pagos_reporte = pagos_reporte.filter(
+                    Q(gasto__folio=folio) |
+                    Q(oc__folio=folio) |
+                    Q(viatico__folio=folio)
+                )
+
+            if request.POST.get('fecha_inicio') or request.POST.get('fecha_fin'):
                 real = Q()
                 registro = Q()
                 if fecha_inicio:
@@ -1963,57 +1978,190 @@ def matriz_pagos(request):
                 if fecha_fin:
                     real &= Q(pagado_real__lte=fecha_fin)
                     registro &= Q(pagado_date__date__lte=fecha_fin)
-                pagos = pagos.filter(real | registro)
+                pagos_reporte = pagos_reporte.filter(real | registro)
+
+            pagos_xml = pagos_reporte.select_related(
+                'cuenta',
+                'cuenta__moneda',
+                'tipo',
+                'oc__req__orden__distrito',
+                'oc__req__orden__proyecto',
+                'oc__req__orden__subproyecto',
+                'oc__req__orden__staff__staff__staff',
+                'oc__proveedor',
+                'oc__moneda',
+                'oc__oc_autorizada_por2__staff__staff',
+                'oc__creada_por__staff__staff',
+                'gasto__distrito',
+                'gasto__tipo',
+                'gasto__staff__staff__staff',
+                'gasto__colaborador__staff__staff',
+                'gasto__superintendente__staff__staff',
+                'gasto__autorizado_por2__staff__staff',
+                'viatico__distrito',
+                'viatico__proyecto',
+                'viatico__subproyecto',
+                'viatico__staff__staff__staff',
+                'viatico__colaborador__staff__staff',
+                'viatico__gerente__staff__staff',
+            )
 
             datos_xml_lista = []
-            for pago in pagos:
+            stats_xml = {
+                "pagos": 0,
+                "ok": 0,
+                "sin_archivo": 0,
+                "faltante_disco": 0,
+                "error_parseo": 0,
+                "ejemplo_faltante": "",
+            }
+
+            def _registrar_xml(pago, factura, file_field, folio_doc, fecha, distrito, beneficiario):
+                if not file_field or not getattr(file_field, "name", ""):
+                    stats_xml["sin_archivo"] += 1
+                    print(f"  [XML][SIN ARCHIVO] Pago {pago.id} / Factura {factura.id}: sin XML registrado")
+                    return
+
+                path_xml = file_field.path
+                if not os.path.exists(path_xml):
+                    stats_xml["faltante_disco"] += 1
+                    if not stats_xml["ejemplo_faltante"]:
+                        stats_xml["ejemplo_faltante"] = path_xml
+                    print(f"  [XML][FALTANTE]    Pago {pago.id} / Factura {factura.id}: no existe -> {path_xml}")
+                    return
+
+                try:
+                    dato = extraer_datos_xml_carpetas(
+                        path_xml, folio_doc, fecha, distrito, beneficiario, "NA", factura
+                    )
+                    datos_xml_lista.append(dato)
+                    stats_xml["ok"] += 1
+                    print(f"  [XML][OK]          Pago {pago.id} / Factura {factura.id} -> {folio_doc}")
+                except Exception as e:
+                    stats_xml["error_parseo"] += 1
+                    print(f"  [XML][ERROR]       Pago {pago.id} / Factura {factura.id}: {e}")
+
+            print("\n" + "=" * 72)
+            print("REPORTE XML - DIAGNÓSTICO")
+            print("=" * 72)
+
+            for pago in pagos_xml:
+                stats_xml["pagos"] += 1
+
                 if pago.gasto:
                     gasto = pago.gasto
                     for factura in gasto.facturas.all():
-                        beneficiario = factura.solicitud_gasto.colaborador.staff.staff.first_name + ' ' + factura.solicitud_gasto.colaborador.staff.staff.last_name  if factura.solicitud_gasto.colaborador else factura.solicitud_gasto.staff.staff.staff.first_name + ' ' + factura.solicitud_gasto.staff.staff.staff.last_name
-                        fecha_subida = factura.fecha_subida.astimezone(tz=None).replace(tzinfo=None) if factura.fecha_subida else 'No disponible'      
-                        if factura.archivo_xml:     
-                            datos_xml_lista.append(extraer_datos_xml_carpetas(factura.archivo_xml.path, f"G{gasto.folio}", fecha_subida, gasto.distrito.nombre, beneficiario, "NA", factura))    
+                        sg = factura.solicitud_gasto
+                        if sg:
+                            if sg.colaborador and getattr(sg.colaborador, "staff", None):
+                                beneficiario = (
+                                    f"{sg.colaborador.staff.staff.first_name} "
+                                    f"{sg.colaborador.staff.staff.last_name}"
+                                )
+                            elif getattr(sg, "staff", None):
+                                beneficiario = (
+                                    f"{sg.staff.staff.staff.first_name} "
+                                    f"{sg.staff.staff.staff.last_name}"
+                                )
+                            else:
+                                beneficiario = "No disponible"
+                        else:
+                            beneficiario = "No disponible"
+
+                        fecha_subida = (
+                            factura.fecha_subida.astimezone(tz=None).replace(tzinfo=None)
+                            if factura.fecha_subida else "No disponible"
+                        )
+                        _registrar_xml(
+                            pago, factura, factura.archivo_xml,
+                            f"G{gasto.folio}", fecha_subida,
+                            gasto.distrito.nombre, beneficiario,
+                        )
+
                 elif pago.oc:
                     oc = pago.oc
                     for factura in oc.facturas.all():
-                        if factura.factura_xml:
-                            datos_xml_lista.append(extraer_datos_xml_carpetas(factura.factura_xml.path, f"OC{oc.folio}", factura.fecha_subido, oc.req.orden.distrito.nombre, "NA", "NA", factura))
+                        _registrar_xml(
+                            pago, factura, factura.factura_xml,
+                            f"OC{oc.folio}", factura.fecha_subido,
+                            oc.req.orden.distrito.nombre, "NA",
+                        )
+
                 elif pago.viatico:
                     viatico = pago.viatico
                     for factura in viatico.facturas.all():
-                        beneficiario = factura.solicitud_viatico.colaborador.staff.staff.first_name + ' ' + factura.solicitud_viatico.colaborador.staff.staff.last_name  if factura.solicitud_viatico.colaborador else factura.solicitud_gasto.staff.staff.staff.first_name + ' ' + factura.solicitud_gasto.staff.staff.staff.last_name
-                        fecha_subida = factura.fecha_subido.astimezone(tz=None).replace(tzinfo=None) if factura.fecha_subido else 'No disponible' # Formato YYYY-MM-DD
-                        if factura.factura_xml:
-                            datos_xml_lista.append(extraer_datos_xml_carpetas(factura.factura_xml.path, f"V{viatico.folio}", fecha_subida, viatico.distrito.nombre, beneficiario, "NA", factura))
+                        sv = factura.solicitud_viatico
+                        if sv:
+                            if sv.colaborador and getattr(sv.colaborador, "staff", None):
+                                beneficiario = (
+                                    f"{sv.colaborador.staff.staff.first_name} "
+                                    f"{sv.colaborador.staff.staff.last_name}"
+                                )
+                            elif getattr(sv, "staff", None):
+                                beneficiario = (
+                                    f"{sv.staff.staff.staff.first_name} "
+                                    f"{sv.staff.staff.staff.last_name}"
+                                )
+                            else:
+                                beneficiario = "No disponible"
+                        else:
+                            beneficiario = "No disponible"
+
+                        fecha_subida = (
+                            factura.fecha_subido.astimezone(tz=None).replace(tzinfo=None)
+                            if factura.fecha_subido else "No disponible"
+                        )
+                        _registrar_xml(
+                            pago, factura, factura.factura_xml,
+                            f"V{viatico.folio}", fecha_subida,
+                            viatico.distrito.nombre, beneficiario,
+                        )
 
             for dato in datos_xml_lista:
-                rfc_emisor = dato.get('RFC Emisor', '')
-                rfc_receptor = dato.get('RFC Receptor', '')
-                total_sat = dato.get('Total SAT', 0)
-                uuid = dato.get('Folio Fiscal (UUID)', '')
+                try:
+                    rfc_emisor = dato.get('RFC Emisor', '')
+                    rfc_receptor = dato.get('RFC Receptor', '')
+                    total_sat = dato.get('Total SAT', 0)
+                    uuid = dato.get('Folio Fiscal (UUID)', '')
 
-                if (rfc_emisor and rfc_receptor and uuid):
-                    estado_sat = consultar_estatus_sat(
-                        rfc_emisor=rfc_emisor,
-                        rfc_receptor=rfc_receptor,
-                        total=total_sat,
-                        uuid=uuid
-                    )
-
-                    dato['EstadoSAT'] = estado_sat
-
-                    dato['Fecha Validación SAT'] = (
-                        timezone.localtime(
-                            timezone.now()
-                        ).replace(tzinfo=None)
-                    )
-
-                else:
-                    dato['EstadoSAT'] = ('No fue posible validar: faltan datos del CFDI')
-
+                    if rfc_emisor and rfc_receptor and uuid:
+                        dato['EstadoSAT'] = consultar_estatus_sat(
+                            rfc_emisor=rfc_emisor,
+                            rfc_receptor=rfc_receptor,
+                            total=total_sat,
+                            uuid=uuid,
+                        )
+                        dato['Fecha Validación SAT'] = (
+                            timezone.localtime(timezone.now()).replace(tzinfo=None)
+                        )
+                    else:
+                        dato['EstadoSAT'] = 'No fue posible validar: faltan datos del CFDI'
+                        dato['Fecha Validación SAT'] = ''
+                except Exception as e:
+                    print(f"  [SAT][ERROR] {e}")
+                    dato['EstadoSAT'] = 'Error al consultar SAT'
                     dato['Fecha Validación SAT'] = ''
-            output = generar_excel_xmls(datos_xml_lista)
+
+            print("-" * 72)
+            print("RESUMEN REPORTE XML")
+            print(f"  Pagos procesados : {stats_xml['pagos']}")
+            print(f"  XML extraídos OK : {stats_xml['ok']}")
+            print(f"  XML faltantes    : {stats_xml['faltante_disco']}")
+            print(f"  XML sin registrar: {stats_xml['sin_archivo']}")
+            print(f"  XML con error    : {stats_xml['error_parseo']}")
+            if stats_xml["ejemplo_faltante"]:
+                print(f"  Ejemplo ruta faltante: {stats_xml['ejemplo_faltante']}")
+            print("=" * 72)
+
+            if not datos_xml_lista:
+                return redirect(request.get_full_path())
+
+            try:
+                output = generar_excel_xmls(datos_xml_lista)
+            except Exception as e:
+                print(f"[REPORTE XML][ERROR] al generar Excel: {e}")
+                return redirect(request.get_full_path())
+
             response = HttpResponse(
                 output.getvalue(),
                 content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -2021,89 +2169,89 @@ def matriz_pagos(request):
             response['Content-Disposition'] = 'attachment; filename=reporte_facturas.xlsx'
             response.set_cookie('descarga_iniciada', 'true', max_age=20)
             return response
-        elif 'btnDescargarFacturas' in request.POST:   # Este es el correcto para descargar
-            fecha_inicio = parse_date(request.POST.get('fecha_inicio'))
-            fecha_fin = parse_date(request.POST.get('fecha_fin'))
-            distrito_id = request.POST.get('distrito')
-            tesorero_id = request.POST.get('tesorero')
-            folio = request.POST.get('folio')
-            tipo_documento = request.POST.get('tipo_documento') 
-            cuenta = request.POST.get('cuenta_bancaria')
-            print('usuario:',usuario.tipo.documentos)
-            if usuario.distritos.nombre == "MATRIZ" and usuario.tipo.documentos == False:
-                print('Entre al if')
-                pagos = Pago.objects.filter(hecho=True)
-                if fecha_inicio and fecha_fin:
-                    #pagos = Pago.objects.filter(Q(pagado_real__range=[fecha_inicio, fecha_fin])|Q(pagado_date__range=[fecha_inicio, fecha_fin]), hecho = True)
-                    pagos = Pago.objects.filter(pagado_real__range=[fecha_inicio, fecha_fin], hecho = True) #Se modifica para que ya solo descargue con respecto a la --fecha real--
-                    
-                    if tipo_documento == "gastos":
-                        pagos = pagos.filter(gasto__isnull=False)
-                    elif tipo_documento == "compras":
-                        pagos = pagos.filter(oc__isnull=False)
-                    elif tipo_documento == "viaticos":
-                        pagos = pagos.filter(viatico__isnull=False)
 
-                    if distrito_id:
-                        pagos = pagos.filter(
-                            Q(gasto__distrito_id=distrito_id) |
-                            Q(oc__req__orden__distrito_id=distrito_id) |
-                            Q(viatico__distrito_id=distrito_id)
-                        )
+        elif 'btnDescargarFacturas' in request.POST:
+            fecha_inicio_raw = (request.POST.get('fecha_inicio') or request.GET.get('start_date') or '').strip()
+            fecha_fin_raw = (request.POST.get('fecha_fin') or request.GET.get('end_date') or '').strip()
+            folio = (request.POST.get('folio') or request.GET.get('folio') or '').strip()
 
-                    if tesorero_id:
-                        pagos = pagos.filter(tesorero_id=tesorero_id)
+            try:
+                fecha_inicio = parse_date(fecha_inicio_raw) if fecha_inicio_raw else None
+                fecha_fin = parse_date(fecha_fin_raw) if fecha_fin_raw else None
+            except ValueError:
+                messages.error(request, 'Revisa las fechas para la descarga de facturas.')
+                return redirect('matriz-pagos')
 
-                if folio:
-                    pagos = pagos.filter(
-                        Q(gasto__folio=folio) |
-                        Q(oc__folio=folio) |
-                        Q(viatico__folio=folio)
-                    )
-                if distrito_id:
-                    pagos = pagos.filter(
-                        Q(gasto__distrito_id=distrito_id) |
-                        Q(oc__req__orden__distrito_id=distrito_id) |
-                        Q(viatico__distrito_id=distrito_id)
-                    )
+            tiene_rango_fechas = bool(fecha_inicio and fecha_fin)
+            tiene_folio = bool(folio)
 
-                if tesorero_id:
-                    pagos = pagos.filter(tesorero_id=tesorero_id)
-
-                if cuenta:
-                    pagos = pagos.filter(cuenta = cuenta)
-
-            else:
-                print('pagos1:',pagos)
-                pagos = pagos.filter(
-                    Q(gasto__distrito=usuario.distritos) |
-                    Q(oc__req__orden__distrito=usuario.distritos) |
-                    Q(viatico__distrito=usuario.distritos)
+            if not (tiene_rango_fechas or tiene_folio):
+                messages.warning(
+                    request,
+                    'Para descargar las facturas primero debes ingresar un rango de fechas (Desde y Hasta) y/o un Folio. '
+                    'NOTA IMPORTANTE: Si el rango de fechas es demasiado amplio, el sistema puede no completar '
+                    'la descarga, por lo cual se recomienda como máximo un mes.'
                 )
-                if fecha_inicio and fecha_fin:
-                    pagos = pagos.filter(pagado_real__range=[fecha_inicio, fecha_fin]) 
-                
-                if tipo_documento == "gastos":
-                    pagos = pagos.filter(gasto__isnull=False)
-                elif tipo_documento == "compras":
-                    pagos = pagos.filter(oc__isnull=False)
-                elif tipo_documento == "viaticos":
-                    pagos = pagos.filter(viatico__isnull=False)
+                return redirect(request.get_full_path())
 
-                
-                if folio:
-                    pagos = pagos.filter(
-                        Q(gasto__folio=folio) |
-                        Q(oc__folio=folio) |
-                        Q(viatico__folio=folio)
-                    )
-                print('pagos2:',pagos)
+            if fecha_inicio and fecha_fin and fecha_inicio > fecha_fin:
+                messages.error(request, 'La fecha inicial debe ser anterior o igual a la final.')
+                return redirect('matriz-pagos')
 
-            return descargar_documentos_pagos(pagos)
+            if folio and (not folio.isdecimal() or len(folio) > 10 or int(folio) > 2147483647):
+                messages.error(request, 'Ingresa un folio numérico o deja el campo vacío.')
+                return redirect('matriz-pagos')
+
+            pagos_descarga = pagos
+
+            tesorero_id = request.POST.get('tesorero')
+            if tesorero_id:
+                pagos_descarga = pagos_descarga.filter(tesorero_id=tesorero_id)
+
+            distrito_id = request.POST.get('distrito')
+            es_matriz = usuario.distritos.nombre == 'MATRIZ' and not usuario.tipo.documentos
+            if es_matriz and distrito_id:
+                pagos_descarga = pagos_descarga.filter(
+                    Q(gasto__distrito_id=distrito_id) |
+                    Q(oc__req__orden__distrito_id=distrito_id) |
+                    Q(viatico__distrito_id=distrito_id)
+                )
+
+            tipo_documento = request.POST.get('tipo_documento')
+            if tipo_documento == "gastos":
+                pagos_descarga = pagos_descarga.filter(gasto__isnull=False)
+            elif tipo_documento == "compras":
+                pagos_descarga = pagos_descarga.filter(oc__isnull=False)
+            elif tipo_documento == "viaticos":
+                pagos_descarga = pagos_descarga.filter(viatico__isnull=False)
+
+            if folio:
+                pagos_descarga = pagos_descarga.filter(
+                    Q(gasto__folio=folio) |
+                    Q(oc__folio=folio) |
+                    Q(viatico__folio=folio)
+                )
+
+            cuenta_id = request.POST.get('cuenta_bancaria')
+            if cuenta_id:
+                pagos_descarga = pagos_descarga.filter(cuenta_id=cuenta_id)
+
+            if request.POST.get('fecha_inicio') or request.POST.get('fecha_fin'):
+                real = Q()
+                registro = Q()
+                if fecha_inicio:
+                    real &= Q(pagado_real__gte=fecha_inicio)
+                    registro &= Q(pagado_date__date__gte=fecha_inicio)
+                if fecha_fin:
+                    real &= Q(pagado_real__lte=fecha_fin)
+                    registro &= Q(pagado_date__date__lte=fecha_fin)
+                pagos_descarga = pagos_descarga.filter(real | registro)
+
+            return descargar_documentos_pagos(pagos_descarga)
         
         elif 'validacion' in request.POST:
             pago_ids = request.POST.getlist('pago_ids')
-            print("Pagos seleccionados para imprimir:", pago_ids)  # Debug: Verificar los IDs recibidos
+            print("Pagos seleccionados para imprimir:", pago_ids)  
             pagos = Pago.objects.filter(id__in=pago_ids)
             facturas_validadas = 0  # Inicializar contador
 
@@ -2122,7 +2270,6 @@ def matriz_pagos(request):
                     #print(facturas)
 
                 for factura in facturas:
-                    #print(f"Validando factura {factura.id} del pago {pago.id}")  # Debug: Verificar qué facturas se están validando
                     if not factura.autorizada:
                         factura.autorizada = True
                         factura.autorizada_el = timezone.now()  # Opcional
@@ -2150,11 +2297,8 @@ def matriz_pagos(request):
             merger = PdfMerger()
 
             for pago in pagos:
-                # Evita repetir un complemento asociado a varias facturas
-                # dentro del mismo paquete de pago.
                 complementos_agregados = set()
 
-                # 1. Comprobante de pago
                 if (
                     pago.comprobante_pago
                     and os.path.exists(pago.comprobante_pago.path)
@@ -2164,7 +2308,6 @@ def matriz_pagos(request):
                         import_outline=False
                     )
 
-                # 2. Obtener carátula y facturas
                 if pago.gasto:
                     buffer = render_pdf_gasto(pago.gasto.id)
                     facturas = pago.gasto.facturas.filter(hecho=True)
@@ -2181,7 +2324,6 @@ def matriz_pagos(request):
                     buffer = None
                     facturas = []
 
-                # 3. Agregar carátula
                 if buffer:
                     with tempfile.NamedTemporaryFile(
                         delete=False,
@@ -2196,7 +2338,6 @@ def matriz_pagos(request):
                         import_outline=False
                     )
 
-                # 4. Agregar facturas y sus complementos
                 for factura in facturas:
                     factura_path = None
 
@@ -2206,7 +2347,6 @@ def matriz_pagos(request):
                     elif (pago.oc or pago.viatico) and factura.factura_pdf:
                         factura_path = factura.factura_pdf.path
 
-                    # Agregar PDF de la factura
                     if factura_path:
                         extension = os.path.splitext(factura_path)[1].lower()
 
@@ -2255,7 +2395,6 @@ def matriz_pagos(request):
 
                         complementos_agregados.add(complemento.id)
 
-            # 5. Guardar PDF combinado
             with tempfile.NamedTemporaryFile(
                 delete=False,
                 suffix=".pdf"
@@ -2697,7 +2836,7 @@ def control_documentos(request):
             return response
                        
       
-        elif 'btnDescargarFacturas' in request.POST:   # Este es el correcto para descargar
+        elif 'btnDescargarFacturas' in request.POST:   
             fecha_inicio = parse_date(request.POST.get('fecha_inicio'))
             fecha_fin = parse_date(request.POST.get('fecha_fin'))
             distrito_id = request.POST.get('distrito')
@@ -2711,8 +2850,7 @@ def control_documentos(request):
                 
                 
                 if fecha_inicio and fecha_fin:
-                    #pagos = Pago.objects.filter(Q(pagado_real__range=[fecha_inicio, fecha_fin])|Q(pagado_date__range=[fecha_inicio, fecha_fin]), hecho = True)
-                    pagos = pagos.filter(pagado_real__range=[fecha_inicio, fecha_fin]) #Se modifica para que ya solo descargue con respecto a la --fecha real--
+                    pagos = pagos.filter(pagado_real__range=[fecha_inicio, fecha_fin]) 
                     
                 if tipo_documento == "gastos":
                     pagos = pagos.filter(gasto__isnull=False)
@@ -2742,7 +2880,6 @@ def control_documentos(request):
                     pagos = pagos.filter(cuenta = cuenta)
 
             else:
-                #print('Aquí también entró')
                 pagos = pagos.filter(
                     Q(gasto__distrito=usuario.distritos) |
                     Q(oc__req__orden__distrito=usuario.distritos) |
@@ -2759,7 +2896,6 @@ def control_documentos(request):
                 elif tipo_documento == "viaticos":
                     pagos = pagos.filter(viatico__isnull=False)
 
-            #pagos = pagos.filter(control_documentos = True)
 
             return descargar_documentos_pagos(pagos)
         
@@ -3236,11 +3372,11 @@ def eliminar_pago(request, pago_id):
 
     return redirect(request.META.get('HTTP_REFERER'))
 
+
 def generar_archivo_zip(facturas, compra):
     nombre = compra.folio if compra.folio else ''
     zip_filename = f'facturas_compragasto-{nombre}.zip'
-    
-    # Crear un archivo zip en memoria
+
     in_memory_zip = io.BytesIO()
 
     with zipfile.ZipFile(in_memory_zip, 'w') as zip_file:
@@ -3248,19 +3384,19 @@ def generar_archivo_zip(facturas, compra):
             if factura.factura_pdf:
                 pdf_path = factura.factura_pdf.path
                 zip_file.write(pdf_path, os.path.basename(pdf_path))
+
             if factura.factura_xml:
-                # Generar el PDFreader
-                response = generar_cfdi(None, factura.id)
-                pdf_filename = f"{factura.id}.pdf" if factura.id else f"factura_{factura.id}.pdf"
-                # Añadir el contenido del PDF al ZIP
-                zip_file.writestr(pdf_filename, response.content)
-                #Añadir el xml
+                buffer = cfdi_compras(None, factura.id)
+                pdf_filename = (
+                    f"{factura.id}.pdf" if factura.id
+                    else f"factura_{factura.id}.pdf"
+                )
+                zip_file.writestr(pdf_filename, buffer.getvalue())
+
                 xml_path = factura.factura_xml.path
                 zip_file.write(xml_path, os.path.basename(xml_path))
 
-    # Resetear el puntero del archivo en memoria
     in_memory_zip.seek(0)
-
     return in_memory_zip, zip_filename
 
 @perfil_seleccionado_required
@@ -7214,272 +7350,6 @@ def cfdi_compras(request, pk):
     buffer.seek(0)
     return buffer
 
-
-    # # Verificar y asignar un valor predeterminado para impuestos si es None
-    # if data['impuestos'] is None:
-    #     data['impuestos'] = 0.0
-
-    # # Verificar y asignar un valor predeterminado para total si es None
-    # if data['total'] is None:
-    #     data['total'] = 0.0
-
-    # # Verificar y asignar un valor predeterminado para subtotal si es None
-    # if data['subtotal'] is None:
-    #     data['subtotal'] = 0.0
-
-    # if data.get('iva_retenido') is None:
-    #     data['iva_retenido'] = 0.0
-
-    # if data.get('isr_retenido') is None:
-    #     data['isr_retenido']
-
-    # prussian_blue = Color(0.0859375,0.1953125,0.30859375)
-    # if not data:
-    #     return HttpResponse("Error al parsear el archivo XML", status=400)
-
-    # buffer = io.BytesIO()
-    # c = canvas.Canvas(buffer, pagesize=letter)
-    # width, height = letter
-    
-    # # Generar código QR
-    # qr_data = f"https://verificacfdi.facturaelectronica.sat.gob.mx/default.aspx?id={data['uuid']}&re={data['rfc_emisor']}&rr={data['rfc_receptor']}&tt={data['total']}&fe={data['sello_cfd'][-8:]}"
-    # qr_img = qrcode.make(qr_data)
-    
-    # with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as temp_file:
-    #     qr_img.save(temp_file)
-    #     temp_file.seek(0)
-    #     qr_x = 500
-    #     qr_y = height - 700
-    #     qr_size = 2.75 * cm
-    #     c.drawImage(temp_file.name, qr_x, qr_y, qr_size, qr_size)
-
-    # # Título
-    # c.setFillColor(prussian_blue)
-    # c.setFont("Helvetica-Bold", 10)
-    # c.drawString(30, height - 40, "FACTURA GENERADA POR SAVIA 2.1")
-
-    # # Datos del Emisor
-    # c.setFillColor(black)
-    # c.setFont("Helvetica-Bold", 12)
-    # c.drawString(30, height - 80, "Datos del Emisor:")
-    
-    # c.setFont("Helvetica", 8)
-    # alineado_x = 30
-    # alineado_y = height - 100
-    # alineado_y2 = alineado_y
-    # line_height = 12
-
-    # c.drawString(alineado_x, alineado_y, f"RFC: {data['rfc_emisor']}")
-    # alineado_y -= line_height
-    # c.drawString(alineado_x, alineado_y, f"Nombre: {data['nombre_emisor']}")
-    # alineado_y -= line_height
-    # c.drawString(alineado_x, alineado_y, f"Régimen Fiscal: {data['regimen_fiscal_emisor']}")
-    # alineado_y -= line_height
-    # c.drawString(alineado_x, alineado_y, f"Lugar de Expedición: {data['lugar_expedicion']}")
-    # alineado_y -= line_height
-    # c.drawString(alineado_x, alineado_y, f"Fecha y hora de expedición: {data['fecha']}")
-    # alineado_y -= line_height
-    # c.drawString(alineado_x, alineado_y, f"Moneda: {data['moneda']}")
-    # alineado_y -= line_height
-    # c.drawString(alineado_x, alineado_y, f"Forma de Pago: {data['forma_pago']}")
-
-    # # Datos del Receptor
-    # alineado_y -= 2 * line_height
-    # c.setFont("Helvetica-Bold", 12)
-    # c.drawString(alineado_x + 350, height - 80, "Datos del Receptor:")
-    
-    # c.setFont("Helvetica", 8)
-    # alineado_y -= line_height
-    # c.drawString(alineado_x + 350, alineado_y2, f"RFC: {data['rfc_receptor']}")
-    # alineado_y2 -= line_height
-    # c.drawString(alineado_x + 350, alineado_y2, f"Nombre: {data['nombre_receptor']}")
-    # alineado_y2 -= line_height
-    # c.drawString(alineado_x + 350, alineado_y2, f"Régimen Fiscal: {data['regimen_fiscal_receptor']}")
-    # alineado_y2 -= line_height
-    # c.drawString(alineado_x + 350, alineado_y2, f"Régimen Fiscal: {data['codigo_postal']}")
-    # alineado_y2 -= line_height
-    # c.drawString(alineado_x + 350, alineado_y2, f"Uso del CFDI: {data['uso_cfdi']}")
-
-    # # Conceptos (Tabla)
-    # alineado_y -= line_height
-    # # Configuración del estilo para los párrafos
-    # styles = getSampleStyleSheet()
-    # styleN = styles['Normal']
-    # styleN.wordWrap = 'CJK'  # Ajusta automáticamente el texto
-    # # Crear un estilo personalizado
-    # custom_style = ParagraphStyle(
-    #     'CustomStyle',
-    #     parent=styleN,
-    #     fontSize=6,  # Ajusta el tamaño del texto aquí
-    #     leading=7,   # Ajusta el interlineado aquí si es necesario
-    # )
-
-    # # Preparamos los datos de la tabla
-    # table_data = [["CANT", "CLAVE", "CONCEPTO", "U DE M", "P.U.", "IMPORTE", "IMPUESTO", "TIPO TASA"]]
-    # for item in data['resultados']:
-    #     descripcion = item['descripcion']
-    #     cantidad = float(item['cantidad'])
-    #     unidad = item['unidad']
-    #     valor_unitario = float(item['precio'])
-    #     importe = float(item['importe'])
-    #     # Verificar y convertir solo si el valor no es 'N/A'
-    #      # Inicializar las variables impuesto y tasa
-    #     impuesto = item['impuesto']
-    #     tasa = item['tasa_cuota']
-    #     if impuesto != 'N/A':
-    #         impuesto = float(impuesto)
-    #     else:
-    #         impuesto = 0.0  # o cualquier valor predeterminado que consideres adecuado
-        
-    #     if tasa != 'N/A':
-    #         tasa = float(tasa)
-    #     else:
-    #         tasa = 0.0  # o cualquier valor predeterminado que consideres adecuado
-    #     clave = item['clave']
-    #      # Crear un párrafo para la descripción
-    #     descripcion_paragraph = Paragraph(descripcion, custom_style)
-    #     unidad_paragraph = Paragraph(unidad, custom_style)
-    #     table_data.append([
-    #         f"{cantidad:.2f}",
-    #         clave,
-    #         descripcion_paragraph,
-    #         unidad_paragraph,
-    #         f"{valor_unitario:,.2f}",
-    #         f"{importe:,.2f}",
-    #         f"{impuesto:,.2f}",
-    #         f"{tasa:.2f}",
-    #     ])
-
-    # # Crear la tabla
-    # table = Table(table_data, colWidths=[1.0 * cm, 1.5 * cm, 8.5 * cm, 1.5 * cm, 2 * cm, 2 * cm, 1.5 * cm, 1.5 * cm, 1.5 * cm])
-    # table.setStyle(TableStyle([
-    #     ('INNERGRID', (0, 0), (-1, -1), 0.25, colors.black),
-    #     ('BOX', (0, 0), (-1, -1), 0.25, colors.black),
-    #     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-    #     ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-    #     ('FONTSIZE', (0, 0), (-1, 0), 6),
-    #     ('BACKGROUND', (0, 0), (-1, 0), prussian_blue),
-    #     ('TEXTCOLOR', (0, 1), (-1, -1), colors.black),
-    #     ('FONTSIZE', (0, 1), (-1, -1), 7),
-    # ]))
-
-    # # Guardar la tabla en el PDF
-    # table.wrapOn(c, width, height)
-    # table.drawOn(c, alineado_x, alineado_y - len(table_data) * line_height)
-
-    # # Ajustar el alineado_y para seguir escribiendo debajo de la tabla
-    # alineado_y -= len(table_data) * line_height + 2 * line_height
-
-    # # Totales
-    # c.setFont("Helvetica-Bold", 12)
-   
-    # c.setFont("Helvetica", 10)
-    # alineado_y -= line_height
-
-    #  # Importe con letra
-    # alineado_y -= 2 * line_height
-    # c.drawString(alineado_x, alineado_y, "Importe con Letra:")
-    # total_letras = num2words(float(data['total']), lang='es', to='currency', currency='MXN')
-    # c.drawString(alineado_x, alineado_y - 10, total_letras)
-    # #c.drawRightString(alineado_x, alineado_y , f"{data['importe_con_letra']}")
-    # # REC (Dist del eje Y, Dist del eje X, LARGO DEL RECT, ANCHO DEL RECT)
-    # c.setFillColor(prussian_blue)
-    # c.rect(alineado_x + 390 ,alineado_y - 50,110,62, fill=True, stroke=False) #Barra azul superior | Subtotal
-    # c.setFillColor(white)
-    # c.drawRightString(alineado_x + 500, alineado_y , f"Subtotal:")
-    # c.setFillColor(black)
-    # c.drawRightString(alineado_x + 555, alineado_y, f"{float(data['subtotal']):,.2f}")
-    # alineado_y -= line_height
-    # c.setFillColor(white)
-    # c.drawRightString(alineado_x + 500, alineado_y, f"Impuestos trasladados:")
-    # c.setFillColor(black)
-    # c.drawRightString(alineado_x + 555, alineado_y, f"{float(data['impuestos']):,.2f}")
-    # alineado_y -= line_height
-    # if data['iva_retenido'] > 0:
-    #     c.setFillColor(white)
-    #     c.drawRightString(alineado_x + 500, alineado_y, f"Impuestos retenidos:")
-    #     c.setFillColor(black)
-    #     c.drawRightString(alineado_x + 555, alineado_y, f"{float(data['iva_retenido']):,.2f}")
-    #     alineado_y -= line_height
-    # if data['isr_retenido'] > 0:
-    #     c.setFillColor(white)
-    #     c.drawRightString(alineado_x + 500, alineado_y, f"ISR:")
-    #     c.setFillColor(black)
-    #     c.drawRightString(alineado_x + 555, alineado_y, f"{float(data['isr_retenido']):,.2f}")
-    #     alineado_y -= line_height
-    # c.setFillColor(white)
-    # c.drawRightString(alineado_x + 500, alineado_y, f"Total:")
-    # c.setFillColor(black)
-    # c.drawRightString(alineado_x + 555, alineado_y, f"{float(data['total']):,.2f}")
-    # # Otros detalles
-    
-
-    # otros_detalles = [
-    #     ["Folio Fiscal", "Fecha y Hora de Certificación", "No. Certificado Digital", "Método de Pago"],
-    #     [data['uuid'], data['fecha_timbrado'], data['no_certificado'], data['metodo_pago']]
-    # ]
-    # detalles_table = Table(otros_detalles, colWidths=[5 * cm, 5 * cm, 4.5 * cm, 4.5 * cm])
-    # detalles_table.setStyle(TableStyle([
-    #     ('INNERGRID', (0, 0), (-1, -1), 0.25, colors.black),
-    #     ('BOX', (0, 0), (-1, -1), 0.25, colors.black),
-    #     ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-    #     ('BACKGROUND', (0, 0), (-1, 0), prussian_blue),
-    #     ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-    #     ('FONTSIZE', (0, 0), (-1, 0), 8),
-    #     ('TEXTCOLOR', (0, 1), (-1, -1), colors.black),
-    #     ('FONTSIZE', (0, 1), (-1, -1), 6),
-    # ]))
-
-    # # Guardar la tabla de detalles en el PDF
-    # detalles_table.wrapOn(c, width, height)
-    # detalles_table.drawOn(c, alineado_x, 180)
-    # alineado_y -= 4 * line_height
-    #  # Utilizar Paragraph para las líneas largas
-    # styles = getSampleStyleSheet()
-    # styleN = styles["BodyText"]
-    # styleN.fontSize = 6
-    # c.setFont("Helvetica", 6)
-    # c.line(30,177,580,177)
-    # c.drawString(alineado_x, 170, f"ESTE DOCUMENTO ES UNA REPRESENTACIÓN IMPRESA DE UN CFDI v4.0")
-    
-    # # Reducir el ancho de los párrafos
-    # reduced_width = width * 0.7  # Ajusta este valor según sea necesario
-
-    # sello_cfd_paragraph = Paragraph(f"Sello Digital del CFDI: {data['sello_cfd']}", styleN)
-    # sello_cfd_paragraph.wrapOn(c,  reduced_width, line_height * 4)
-    # sello_cfd_paragraph.drawOn(c, alineado_x, 130)
-    # alineado_y -= line_height * 5
-    
-    # sello_sat_paragraph = Paragraph(f"Sello del SAT: {data['sello_sat']}", styleN)
-    # sello_sat_paragraph.wrapOn(c,  reduced_width, line_height * 4)
-    # sello_sat_paragraph.drawOn(c, alineado_x, 90)
-    # alineado_y -= line_height * 3
-    # c.drawString(alineado_x, 40, f"No. serie CSD SAT {data['no_certificadoSAT']}")
-
-    # sello_cfd_paragraph = Paragraph(f"Cadena Original del complemento de certificación digital del SAT: {data['cadena_original']}", styleN)
-    # sello_cfd_paragraph.wrapOn(c,  reduced_width, line_height * 4)
-    # sello_cfd_paragraph.drawOn(c, alineado_x, 50)
-    # alineado_y -= line_height * 5
-    
-   
-
-    # c.showPage()
-    # c.save()
-
-    # buffer.seek(0)
-    # return buffer
-
-# def generar_cfdi(request, pk):
-#     #
-#     buffer = cfdi_compras(None, pk)
-#     # Crear la respuesta HTTP con el PDF
-#     factura = Facturas.objects.get(id=pk)
-#     folio_fiscal = factura.emisor.get('uuid', f'factura_{factura.id}')
-#     return HttpResponse(buffer, content_type='application/pdf', headers={
-#         'Content-Disposition': f'attachment; filename="{folio_fiscal}.pdf"'
-#     })
-    # Crear la respuesta HTTP con el PDF
-    #folio_fiscal = data['uuid']
 def crear_pdf_cfdi_buffer(factura):
     buffer = cfdi_compras(None, factura.id)
 
