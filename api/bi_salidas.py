@@ -48,7 +48,7 @@ class OwnerAuthentication(BaseAuthentication):
         return user, None
 
 
-def authorized_districts(user):
+def authorized_districts(user, *, for_costs=False):
     if not re.fullmatch(r"[1-9][0-9]{0,17}", config("PROFILE_ID")):
         raise PermissionDenied()
     profile = Profile.objects.select_related("tipo", "distritos").filter(
@@ -56,6 +56,9 @@ def authorized_districts(user):
         sustituto__isnull=True, tipo__isnull=False, proveedor__isnull=True,
     ).first()
     if not profile or not (profile.tipo.nombre or "").strip():
+        raise PermissionDenied()
+    if for_costs and (profile.tipo.proveedor_externo is not False
+                      or profile.tipo.nombre not in {"Admin", "Subdirector_Administrativo"}):
         raise PermissionDenied()
     excluded = {"YEROD", "BRASIL", "ALTAMIRA ALTERNATIVO", "VH SECTOR 6"}
     home = profile.distritos
@@ -90,15 +93,16 @@ def filters(params):
 
 
 def permite_importes(user, zones):
-    from django.conf import settings
-    from inteligencia.autorizacion import perfil
-    if not getattr(settings, "SAVIA_IA_PILOTO", ()):
+    from inteligencia.autorizacion import permite_costos
+
+    if not (user.is_authenticated and user.is_active and zones
+            and user.has_perm("requisiciones.view_salidas") and permite_costos(user)):
         return False
     try:
-        scope = perfil(user, int(config("PROFILE_ID")))
-    except PermissionError:
+        allowed = authorized_districts(user, for_costs=True)
+    except PermissionDenied:
         return False
-    return scope[5] and set(map(int, zones)).issubset(scope[4])
+    return set(zones).issubset(allowed)
 
 
 def costos_bi(zones, start, end, zone):
