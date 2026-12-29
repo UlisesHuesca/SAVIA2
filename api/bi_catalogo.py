@@ -1,6 +1,6 @@
 """Catálogo de opciones que puede resolver salidas_materiales.v1."""
 from django.http import JsonResponse
-from .bi_salidas import SalidasBI, authorized_districts, error
+from .bi_salidas import SalidasBI, authorized_districts, error, permite_importes
 
 
 def medida(clave, etiqueta, unidad, definicion, formula, campo, operacion="conteo"):
@@ -24,22 +24,31 @@ MEDIDAS = [
 ]
 
 
+CANTIDAD = medida("cantidad", "Cantidad registrada", "unidad seleccionada",
+                  "Suma por día y unidad de las partidas incluidas, sin ajuste adicional por devoluciones. "
+                  "Se excluyen las partidas sin unidad.",
+                  "Sumar cantidad por fecha del vale y unidad", "valores", "suma_por_unidad")
+
+
 def catalogo(zonas):
     vistas = [
         dict(id="periodo", nombre="Periodo completo", tabla="resumen_periodo",
              medidas=[m["id"] for m in MEDIDAS], vistas=["kpi", "tabla"]),
         dict(id="fecha", nombre="Día del vale", tabla="salidas_diarias",
-             medidas=["partidas"], campo="lineas", etiqueta="fecha",
+             medidas=["partidas", "codigos", "nombres"], campo="lineas", etiqueta="fecha",
              vistas=["tendencia", "barras", "tabla"]),
         dict(id="distrito", nombre="Distrito", tabla="salidas_distrito",
-             medidas=["partidas"], campo="lineas", etiqueta="nombre", clave="distrito_id",
+             medidas=["partidas", "codigos", "nombres"], campo="lineas", etiqueta="nombre", clave="distrito_id",
              vistas=["barras", "tabla"]),
+        dict(id="fecha_unidad", nombre="Día del vale por unidad", tabla="cantidades_diarias",
+             medidas=["cantidad"], campo="valores", etiqueta="unidad",
+             vistas=["tendencia", "barras", "tabla"]),
         dict(id="material", nombre="Material · 10 con mayor frecuencia", tabla="ranking_materiales",
              medidas=["partidas"], campo="lineas", etiqueta="nombre", clave="material_id",
              limite=10, vistas=["barras", "tabla"]),
     ]
     datos = dict(id="salidas_materiales", nombre="Salidas de materiales",
-                 contrato="salidas_materiales.v1", medidas=MEDIDAS, dimensiones=vistas,
+                 contrato="salidas_materiales.v1", medidas=MEDIDAS + [CANTIDAD], dimensiones=vistas,
                  criterio="Fecha del vale con folio y producto enlazado, sin servicios. "
                           "No se filtra por cancelación ni cierre del vale.",
                  filtros=dict(periodo=dict(desde="fecha_inicio", hasta="fecha_fin",
@@ -58,4 +67,15 @@ class CatalogoBI(SalidasBI):
     def get(self, request):
         if request.query_params:
             return error(400)
-        return JsonResponse(catalogo(authorized_districts(request.user)))
+        zones = authorized_districts(request.user)
+        data = catalogo(zones)
+        if permite_importes(request.user, zones):
+            ds = data["modulos"][0]["conjuntos"][0]
+            ds["medidas"].append(medida("costo", "Costo conocido", "MXN",
+                "Importe neto según SAVIA BI. Excluye cancelaciones y partidas sin valorar.",
+                "Valoración histórica en MXN", "importe_conocido", "suma"))
+            for key, label, views in [("costo_periodo", "Periodo", ["kpi", "tabla"]),
+                                      ("costo_fecha", "Día del vale", ["barras", "tabla"])]:
+                ds["dimensiones"].append(dict(id=key, nombre=label, tabla="costos",
+                    medidas=["costo"], campo="importe_conocido", etiqueta="fecha", vistas=views))
+        return JsonResponse(data)

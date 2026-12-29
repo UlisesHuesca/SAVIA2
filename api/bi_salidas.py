@@ -1,14 +1,14 @@
 """POC-006. Consulta privada para un solo propietario de Sites."""
 import os
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 from secrets import compare_digest
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError
-from django.db.models import Count
+from django.db.models import Count, Sum
 from django.http import JsonResponse
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
@@ -89,6 +89,34 @@ def filters(params):
     return start, end, zone
 
 
+def permite_importes(user, zones):
+    from django.conf import settings
+    from inteligencia.autorizacion import perfil
+    if not getattr(settings, "SAVIA_IA_PILOTO", ()):
+        return False
+    try:
+        scope = perfil(user, int(config("PROFILE_ID")))
+    except PermissionError:
+        return False
+    return scope[5] and set(map(int, zones)).issubset(scope[4])
+
+
+def costos_bi(zones, start, end, zone):
+    from inteligencia.orquestador import consultar
+    ids = [int(zone)] if zone else list(map(int, zones))
+    data = consultar(ids, "evolucion", "costo", start, end, None, Counter(), diario=True)
+
+    def resumen(n, ok, amount):
+        return dict(partidas=n, valoradas=ok, sin_valorar=n-ok,
+                    importe_conocido=format(amount, ".2f") if ok else None)
+
+    daily = [dict(fecha=(start + timedelta(days=i)).isoformat(),
+                  **resumen(row["lineas"], row["lineas"]-row["faltan"], row["costo"]))
+             for i, row in enumerate(data["filas"])]
+    return dict(moneda="MXN", dias=daily, avisos=data["avisos"],
+                **resumen(data["lineas"], data["valoradas"], data["importe_conocido"]))
+
+
 def report(zones, start, end, zone):
     if zone is not None:
         if zone not in zones:
@@ -103,12 +131,25 @@ def report(zones, start, end, zone):
     ).order_by().values_list(
         "vale_salida__created_at", "vale_salida__solicitud__distrito_id",
         product + "_id", product + "__codigo", product + "__nombre",
-    ).annotate(n=Count("pk"))
+        product + "__unidad__nombre",
+    ).annotate(n=Count("pk"), amount=Sum("cantidad"))
     daily, districts, frequency = Counter(), Counter(), Counter()
     labels, codes, names = {}, set(), set()
     missing_code = missing_name = 0
-    for day, district, pk, code, name, count in rows.iterator(chunk_size=512):
+    distinct = defaultdict(lambda: (set(), set()))
+    quantities = defaultdict(Counter)
+    no_unit = 0
+    for day, district, pk, code, name, unit, count, amount in rows.iterator(chunk_size=512):
         code, name = (code or "").strip(), (name or "").strip()
+        for key in (day, str(district)):
+            if code:
+                distinct[key][0].add(code)
+            if name:
+                distinct[key][1].add(name)
+        if unit and unit.strip():
+            quantities[unit][day] += amount
+        else:
+            no_unit += count
         daily[day] += count
         districts[str(district)] += count
         frequency[pk] += count
@@ -122,6 +163,10 @@ def report(zones, start, end, zone):
         else:
             missing_name += count
     days = (end - start).days + 1
+    def diversity(key):
+        return dict(codigos_material_distintos=len(distinct[key][0]),
+                    nombres_material_distintos=len(distinct[key][1]))
+
     ranking = sorted(frequency, key=lambda k: (-frequency[k], k))[:10]
     return dict(
         contrato="salidas_materiales.v1", origen="SAVIA2", revision_datos=None,
@@ -131,10 +176,16 @@ def report(zones, start, end, zone):
                               codigos_material_distintos=len(codes), nombres_material_distintos=len(names),
                               distritos=len(districts), sin_codigo=missing_code,
                               sin_nombre=missing_name, sin_distrito=0)],
-        salidas_distrito=[dict(distrito_id=k, nombre=zones[k], lineas=districts[k])
+        salidas_distrito=[dict(distrito_id=k, nombre=zones[k], lineas=districts[k], **diversity(k))
                           for k in sorted(districts, key=int)],
-        salidas_diarias=[dict(fecha=d.isoformat(), lineas=daily[d])
+        salidas_diarias=[dict(fecha=d.isoformat(), lineas=daily[d], **diversity(d))
                          for d in (start + timedelta(days=i) for i in range(days))],
+        partidas_sin_unidad=no_unit,
+        cantidades_diarias=[
+            dict(unidad=u, valores=[format(quantities[u][start + timedelta(days=i)], ".2f")
+                                   for i in range(days)])
+            for u in sorted(quantities)
+        ],
         ranking_materiales=[dict(labels[k], posicion=i, lineas=frequency[k])
                             for i, k in enumerate(ranking, 1)],
     )
@@ -168,7 +219,17 @@ class SalidasBI(APIView):
 
     def get(self, request):
         try:
-            args = filters(request.query_params)
+            params = request.query_params.copy()
+            cost = params.pop("costos", None)
+            if cost not in (None, ["1"]):
+                return error(400)
+            args = filters(params)
         except ValueError:
             return error(400)
-        return JsonResponse(report(authorized_districts(request.user), *args))
+        zones = authorized_districts(request.user)
+        if cost and not permite_importes(request.user, zones):
+            return error(403)
+        data = report(zones, *args)
+        if cost:
+            data["costos"] = costos_bi(zones, *args)
+        return JsonResponse(data)
