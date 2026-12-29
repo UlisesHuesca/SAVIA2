@@ -462,14 +462,14 @@
             </div>
         </div>   
         <div class="card-footer text-end">
-            {% if usuario.tipo.supervisor and usuario.tipo.tesoreria %}
+            {% if usuario.tipo.nombre == "SUPERINTENDENTE_TES" or usuario.tipo.nombre == "Admin" %}
                   {% if modo_vale_azul %}
-                    <button id="btnCerrar" name="cerrar_sin_pago" type="submit" class="btn btn-warning d-none">
+                    <button id="btnCerrar" name="cerrar_sin_pago" type="button" class="btn btn-warning d-none">
                         Cerrar Gasto
                     </button>
            
                    {% else %}
-                    <button id="btnCerrar" name="cerrar_sin_pago" type="submit" class="btn btn-warning">
+                    <button id="btnCerrar" name="cerrar_sin_pago" type="button" class="btn btn-warning">
                         Cerrar Gasto
                     </button>
                     {% endif %}
@@ -561,8 +561,9 @@ document.getElementById('formulario').addEventListener('submit', function(event)
 });
 
 
-{% if usuario.tipo.supervisor and usuario.distritos.nombre == "MATRIZ" or usuario.tipo.superintendente %}
+{% if usuario.tipo.nombre == "SUPERINTENDENTE_TES" or usuario.tipo.nombre == "Admin" %}
 document.getElementById("btnCerrar").addEventListener("click", function (e) {
+    e.preventDefault();
     Swal.fire({
     title: '¿Cerrar gasto sin pago completo?',
     html: `
