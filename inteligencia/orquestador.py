@@ -74,7 +74,7 @@ def es_servicio_generico(valor):
     return "".join(c for c in texto if c.isalnum()) == "NOAPLICASERVICIOS"
 
 
-def consultar(ids, tool, key, a, b, activo, tiempos):
+def consultar(ids, tool, key, a, b, activo, tiempos, *, diario=False):
     costo = key == "costo"
     detalle = activo is not None
     fisico = detalle or tool == "cantidad"
@@ -100,7 +100,8 @@ def consultar(ids, tool, key, a, b, activo, tiempos):
         return grupos[pk]
 
     if tool == "evolucion":
-        for desde, hasta in tramos(a,b,costo):
+        intervalos_bi = ((a + timedelta(days=i),) * 2 for i in range((b-a).days + 1))
+        for desde, hasta in (intervalos_bi if diario else tramos(a,b,costo)):
             label = desde.strftime("%d/%m/%y")
             if hasta != desde:
                 label += " – "+hasta.strftime("%d/%m/%y")
