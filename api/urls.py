@@ -4,11 +4,13 @@ from rest_framework.authtoken.views import obtain_auth_token
 
 
 
+from .bi_catalogo import CatalogoBI
 from .bi_salidas import SalidasBI
 from .frecuencia import FrecuenciaMateriales
 
 
 urlpatterns = [
+    path("bi/v1/catalogo/", CatalogoBI.as_view(), name="bi_catalogo"),
     path("bi/v1/salidas-materiales/", SalidasBI.as_view(), name="bi_salidas"),
     path("v1/analisis-materiales/", FrecuenciaMateriales.as_view(), name="frecuencia_materiales"),
     path('productos_api', views.productos_api, name='productos-api'),
