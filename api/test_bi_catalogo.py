@@ -25,8 +25,10 @@ class CatalogoTests(TestCase):
         Salidas.objects.update(cantidad="2.50", precio="10.00", entrada=0)
         role = self.profile.tipo
         type(role).objects.filter(pk=role.pk).update(nombre="Admin", proveedor_externo=False)
-        pilot = {f"{self.user.pk}:{self.profile.pk}:{role.pk}"}
-        with self.settings(SAVIA_IA_PILOTO=pilot):
+        with self.settings(SAVIA_IA_PILOTO=[], SAVIA_IA_PERMISO_COSTOS=""):
+            from inteligencia.autorizacion import perfil
+            with self.assertRaises(PermissionError):
+                perfil(self.user, self.profile.pk)
             self.assertContains(self.consulta(), "costo_fecha")
             with CaptureQueriesContext(connection) as queries:
                 d = read("1").json()["costos"]
@@ -37,6 +39,27 @@ class CatalogoTests(TestCase):
             self.assertNotIn("excluidas", d)
             with self.settings(SAVIA_IA_PERMISO_COSTOS="api.denegado"):
                 self.assertEqual(read("1").status_code, 403)
+                self.assertNotContains(self.consulta(), "costo_fecha")
+
+    @override_settings(SAVIA_IA_PILOTO=[], SAVIA_IA_PERMISO_COSTOS="")
+    def test_costos_perfil_y_distrito(self):
+        role = self.profile.tipo
+        roles = type(role).objects.filter(pk=role.pk)
+
+        def read(zone):
+            params = dict(fixtures.BI.params, costos="1", distrito=zone.pk)
+            return self.client.get(fixtures.BI.url, params, **self.headers)
+
+        self.assertNotContains(self.consulta(), "costo_fecha")
+        roles.update(nombre="Subdirector_Administrativo", proveedor_externo=False)
+        self.assertContains(self.consulta(), "costo_fecha")
+        self.assertEqual(read(self.a).status_code, 200)
+        self.assertEqual(read(self.b).status_code, 403)
+        roles.update(nombre="Admin")
+        self.assertEqual(read(self.y).status_code, 403)
+        roles.update(proveedor_externo=True)
+        self.assertNotContains(self.consulta(), "costo_fecha")
+        self.assertEqual(read(self.a).status_code, 403)
 
     def test_contrato(self):
         with CaptureQueriesContext(connection) as queries:
